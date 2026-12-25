@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.lyricpad.audio.AudioPlayerController
 import com.example.lyricpad.audio.AudioRecorderController
+import com.example.lyricpad.audio.MetronomeEngine
+import com.example.lyricpad.audio.MetronomeState
 import com.example.lyricpad.audio.PlaybackState
 import com.example.lyricpad.audio.RecordingState
 import com.example.lyricpad.data.DraftRepository
@@ -23,14 +25,23 @@ enum class SaveStatus {
     SAVED
 }
 
+enum class EditorTab {
+    WRITE,
+    STUDIO
+}
+
 data class EditorUiState(
     val draft: Draft = Draft(),
     val title: String = "",
     val lyrics: String = "",
+    val bpm: Int = 96,
     val isLoaded: Boolean = false,
     val saveStatus: SaveStatus = SaveStatus.IDLE,
+    val activeTab: EditorTab = EditorTab.WRITE,
+    val showSyllables: Boolean = false,
     val recordingState: RecordingState = RecordingState(),
     val playbackState: PlaybackState = PlaybackState(),
+    val metronomeState: MetronomeState = MetronomeState(),
     val showReplaceAudioDialog: Boolean = false,
     val showDeleteAudioDialog: Boolean = false,
     val showDeleteDraftDialog: Boolean = false
@@ -41,6 +52,7 @@ class EditorViewModel(
     private val repository: DraftRepository,
     private val recorder: AudioRecorderController,
     private val player: AudioPlayerController,
+    private val metronome: MetronomeEngine = MetronomeEngine(),
     private val autosaveDebounceMs: Long = 500L
 ) : ViewModel() {
 
@@ -48,8 +60,11 @@ class EditorViewModel(
         val draft: Draft = Draft(),
         val title: String = "",
         val lyrics: String = "",
+        val bpm: Int = 96,
         val isLoaded: Boolean = false,
         val saveStatus: SaveStatus = SaveStatus.IDLE,
+        val activeTab: EditorTab = EditorTab.WRITE,
+        val showSyllables: Boolean = false,
         val showReplaceAudioDialog: Boolean = false,
         val showDeleteAudioDialog: Boolean = false,
         val showDeleteDraftDialog: Boolean = false
@@ -58,20 +73,26 @@ class EditorViewModel(
     private val fields = MutableStateFlow(LocalEditorFields(draft = Draft(id = draftId)))
     private var autosaveJob: Job? = null
     private var isDeletedByUser = false
+    private var replaceActiveOnNextRecord = false
 
     val uiState: StateFlow<EditorUiState> = combine(
         fields,
         recorder.state,
-        player.state
-    ) { local, recState, playState ->
+        player.state,
+        metronome.state
+    ) { local, recState, playState, metroState ->
         EditorUiState(
             draft = local.draft,
             title = local.title,
             lyrics = local.lyrics,
+            bpm = local.bpm,
             isLoaded = local.isLoaded,
             saveStatus = local.saveStatus,
+            activeTab = local.activeTab,
+            showSyllables = local.showSyllables,
             recordingState = recState,
             playbackState = playState,
+            metronomeState = metroState,
             showReplaceAudioDialog = local.showReplaceAudioDialog,
             showDeleteAudioDialog = local.showDeleteAudioDialog,
             showDeleteDraftDialog = local.showDeleteDraftDialog
@@ -85,14 +106,24 @@ class EditorViewModel(
     init {
         viewModelScope.launch {
             val loaded = repository.createOrLoadDraft(draftId)
+            metronome.setBpm(loaded.bpm)
             fields.value = fields.value.copy(
                 draft = loaded,
                 title = loaded.title,
                 lyrics = loaded.lyrics,
+                bpm = loaded.bpm,
                 isLoaded = true,
                 saveStatus = if (loaded.isMeaningfullyEmpty()) SaveStatus.IDLE else SaveStatus.SAVED
             )
         }
+    }
+
+    fun onTabChange(tab: EditorTab) {
+        fields.value = fields.value.copy(activeTab = tab)
+    }
+
+    fun onToggleSyllables() {
+        fields.value = fields.value.copy(showSyllables = !fields.value.showSyllables)
     }
 
     fun onTitleChange(newTitle: String) {
@@ -107,28 +138,63 @@ class EditorViewModel(
         scheduleAutosave()
     }
 
+    fun onInsertSectionTag(tag: String) {
+        if (!fields.value.isLoaded) return
+        val current = fields.value.lyrics
+        val prefix = when {
+            current.isEmpty() -> ""
+            current.endsWith("\n\n") -> ""
+            current.endsWith("\n") -> "\n"
+            else -> "\n\n"
+        }
+        onLyricsChange("$current$prefix[$tag]\n")
+    }
+
+    fun onAdjustBpm(delta: Int) {
+        val next = (fields.value.bpm + delta).coerceIn(MetronomeEngine.MIN_BPM, MetronomeEngine.MAX_BPM)
+        metronome.setBpm(next)
+        fields.value = fields.value.copy(bpm = next, saveStatus = SaveStatus.SAVING)
+        scheduleAutosave()
+    }
+
+    fun onTapTempo() {
+        val next = metronome.recordTap()
+        fields.value = fields.value.copy(bpm = next, saveStatus = SaveStatus.SAVING)
+        scheduleAutosave()
+    }
+
+    fun onToggleMetronome() {
+        metronome.toggle(fields.value.bpm)
+    }
+
     fun onTogglePin() {
         viewModelScope.launch {
-            flushSaveInternal()
+            val saved = persistCurrentFields()
             val updated = repository.togglePin(draftId)
-                ?: fields.value.draft.copy(isPinned = !fields.value.draft.isPinned).also {
-                    val saved = repository.saveTextDraft(it, fields.value.title, fields.value.lyrics)
-                    fields.value = fields.value.copy(draft = saved, saveStatus = SaveStatus.SAVED)
+                ?: saved.copy(isPinned = !saved.isPinned).also {
+                    val persisted = repository.saveTextDraft(it, fields.value.title, fields.value.lyrics, fields.value.bpm)
+                    fields.value = fields.value.copy(draft = persisted, saveStatus = SaveStatus.SAVED)
                     return@launch
                 }
             fields.value = fields.value.copy(draft = updated)
         }
     }
 
-    fun onRecordButtonClick() {
+    fun onRecordButtonClick(addAsNewTake: Boolean = false) {
         val currentRec = recorder.state.value
         if (currentRec.isRecording && currentRec.draftId == draftId) {
             stopAndCommitRecording()
             return
         }
+        if (addAsNewTake) {
+            replaceActiveOnNextRecord = false
+            startRecordingInternal()
+            return
+        }
         if (fields.value.draft.hasAudio) {
             fields.value = fields.value.copy(showReplaceAudioDialog = true)
         } else {
+            replaceActiveOnNextRecord = false
             startRecordingInternal()
         }
     }
@@ -138,26 +204,47 @@ class EditorViewModel(
     }
 
     fun confirmReplaceAudio() {
+        replaceActiveOnNextRecord = true
         fields.value = fields.value.copy(showReplaceAudioDialog = false)
         startRecordingInternal()
     }
 
+    fun confirmAddNewTake() {
+        replaceActiveOnNextRecord = false
+        fields.value = fields.value.copy(showReplaceAudioDialog = false)
+        startRecordingInternal()
+    }
+
+    fun onSelectTake(takeId: String) {
+        if (recorder.state.value.isRecording) return
+        player.stopIfDraft(draftId)
+        viewModelScope.launch {
+            val base = flushSaveInternal()
+            val updated = repository.selectActiveTake(base, takeId)
+            fields.value = fields.value.copy(draft = updated, saveStatus = SaveStatus.SAVED)
+        }
+    }
+
     fun onPlayPauseClick() {
         val current = fields.value.draft
-        val fileName = current.audioFileName ?: return
+        val fileName = current.effectiveAudioFileName ?: return
         if (recorder.state.value.isRecording) return
-        player.togglePlayPause(current.id, fileName, current.audioDurationMs)
+        player.togglePlayPause(current.id, fileName, current.effectiveAudioDurationMs)
     }
 
     fun onSeekToFraction(fraction: Float) {
         val current = fields.value.draft
-        val fileName = current.audioFileName ?: return
+        val fileName = current.effectiveAudioFileName ?: return
         if (recorder.state.value.isRecording) return
-        player.seekToFraction(fraction, current.id, fileName, current.audioDurationMs)
+        player.seekToFraction(fraction, current.id, fileName, current.effectiveAudioDurationMs)
     }
 
     fun onToggleLoop() {
         player.toggleLoop()
+    }
+
+    fun onCycleSpeed() {
+        player.cyclePlaybackSpeed()
     }
 
     fun onRequestDeleteAudio() {
@@ -175,7 +262,8 @@ class EditorViewModel(
         player.stopIfDraft(draftId)
         viewModelScope.launch {
             val base = flushSaveInternal()
-            val updated = repository.clearAudio(base)
+            val activeTakeId = base.activeTake?.id ?: return@launch
+            val updated = repository.deleteAudioTake(base, activeTakeId)
             fields.value = fields.value.copy(
                 draft = updated,
                 saveStatus = if (updated.isMeaningfullyEmpty()) SaveStatus.IDLE else SaveStatus.SAVED
@@ -194,6 +282,7 @@ class EditorViewModel(
     fun confirmDeleteDraft(onDeleted: () -> Unit) {
         isDeletedByUser = true
         autosaveJob?.cancel()
+        metronome.stop()
         fields.value = fields.value.copy(showDeleteDraftDialog = false)
         if (recorder.state.value.isRecording && recorder.state.value.draftId == draftId) {
             recorder.stopRecording()
@@ -207,6 +296,7 @@ class EditorViewModel(
 
     fun onAppBackgrounded() {
         if (isDeletedByUser) return
+        metronome.stop()
         if (recorder.state.value.isRecording && recorder.state.value.draftId == draftId) {
             stopAndCommitRecording()
         } else {
@@ -215,6 +305,7 @@ class EditorViewModel(
     }
 
     fun onNavigateBack(onReadyToExit: () -> Unit) {
+        metronome.stop()
         if (isDeletedByUser) {
             onReadyToExit()
             return
@@ -224,12 +315,11 @@ class EditorViewModel(
                 val take = recorder.stopRecording()
                 val savedText = flushSaveInternal()
                 if (take != null) {
-                    val updated = repository.attachAudio(
-                        draft = savedText,
-                        audioFileName = take.fileName,
-                        durationMs = take.durationMs,
-                        waveformSamples = take.waveformSamples
-                    )
+                    val updated = if (replaceActiveOnNextRecord) {
+                        repository.replaceActiveTake(savedText, take.fileName, take.durationMs, take.waveformSamples)
+                    } else {
+                        repository.addAudioTake(savedText, take.fileName, take.durationMs, take.waveformSamples)
+                    }
                     fields.value = fields.value.copy(draft = updated, saveStatus = SaveStatus.SAVED)
                 }
             } else {
@@ -252,14 +342,26 @@ class EditorViewModel(
 
     private fun stopAndCommitRecording() {
         val take = recorder.stopRecording() ?: return
+        val shouldReplace = replaceActiveOnNextRecord
+        replaceActiveOnNextRecord = false
+
         viewModelScope.launch {
             val base = flushSaveInternal()
-            val updated = repository.attachAudio(
-                draft = base,
-                audioFileName = take.fileName,
-                durationMs = take.durationMs,
-                waveformSamples = take.waveformSamples
-            )
+            val updated = if (shouldReplace) {
+                repository.replaceActiveTake(
+                    draft = base,
+                    audioFileName = take.fileName,
+                    durationMs = take.durationMs,
+                    waveformSamples = take.waveformSamples
+                )
+            } else {
+                repository.addAudioTake(
+                    draft = base,
+                    audioFileName = take.fileName,
+                    durationMs = take.durationMs,
+                    waveformSamples = take.waveformSamples
+                )
+            }
             fields.value = fields.value.copy(
                 draft = updated,
                 saveStatus = SaveStatus.SAVED
@@ -289,12 +391,18 @@ class EditorViewModel(
         val saved = repository.saveTextDraft(
             draft = snapshot.draft,
             title = snapshot.title,
-            lyrics = snapshot.lyrics
+            lyrics = snapshot.lyrics,
+            bpm = snapshot.bpm
         )
         fields.value = fields.value.copy(
             draft = saved,
             saveStatus = if (saved.isMeaningfullyEmpty()) SaveStatus.IDLE else SaveStatus.SAVED
         )
         return saved
+    }
+
+    override fun onCleared() {
+        metronome.stop()
+        super.onCleared()
     }
 }

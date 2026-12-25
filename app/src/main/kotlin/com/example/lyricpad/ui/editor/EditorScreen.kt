@@ -5,9 +5,21 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,15 +42,24 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,13 +73,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,15 +94,23 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.audio.MetronomeState
 import com.example.lyricpad.audio.PlaybackState
 import com.example.lyricpad.audio.RecordingState
+import com.example.lyricpad.data.model.AudioTake
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.formatClockDurationMs
+import com.example.lyricpad.ui.components.AnimatedEqualizerBars
+import com.example.lyricpad.ui.components.DockDestination
+import com.example.lyricpad.ui.components.FloatingThreeCircleDock
+import com.example.lyricpad.ui.components.PulseRecordOrb
+import com.example.lyricpad.ui.components.RollingSecondsDrum
+import com.example.lyricpad.ui.components.SlidingPillToggle
 import com.example.lyricpad.ui.components.WaveformScrubber
+import com.example.lyricpad.ui.components.bounceClick
 import com.example.lyricpad.ui.theme.AmberDot
-import com.example.lyricpad.ui.theme.BlushTile
 import com.example.lyricpad.ui.theme.CardWhite
-import com.example.lyricpad.ui.theme.DangerRed
+import com.example.lyricpad.ui.theme.CompactTimerTextStyle
 import com.example.lyricpad.ui.theme.HairlineBorder
 import com.example.lyricpad.ui.theme.InkPrimary
 import com.example.lyricpad.ui.theme.InkSecondary
@@ -89,12 +120,13 @@ import com.example.lyricpad.ui.theme.LyricPadTheme
 import com.example.lyricpad.ui.theme.LyricTitleTextStyle
 import com.example.lyricpad.ui.theme.Obsidian
 import com.example.lyricpad.ui.theme.PaperCanvas
-import com.example.lyricpad.ui.theme.PeriwinkleTile
 import com.example.lyricpad.ui.theme.RecordingCoral
-import com.example.lyricpad.ui.theme.SageTile
+import com.example.lyricpad.ui.theme.SoftSurface
+import com.example.lyricpad.ui.theme.SuccessGreen
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
 import com.example.lyricpad.ui.theme.WarmSand
 import com.example.lyricpad.util.DraftSharer
+import com.example.lyricpad.util.SyllableCounter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,24 +142,27 @@ fun EditorScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingNewTakeOnPermission by remember { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.onRecordButtonClick()
+            viewModel.onRecordButtonClick(addAsNewTake = pendingNewTakeOnPermission)
         }
+        pendingNewTakeOnPermission = false
     }
 
-    val handleRecordTap = {
+    val handleRecordTap: (Boolean) -> Unit = { addAsNewTake ->
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasPermission || uiState.recordingState.isRecording) {
-            viewModel.onRecordButtonClick()
+            viewModel.onRecordButtonClick(addAsNewTake = addAsNewTake)
         } else {
+            pendingNewTakeOnPermission = addAsNewTake
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -160,8 +195,11 @@ fun EditorScreen(
         uiState = uiState,
         snackbarHostState = snackbarHostState,
         onBackClick = { viewModel.onNavigateBack(onNavigateBack) },
+        onTabChange = viewModel::onTabChange,
         onTitleChange = viewModel::onTitleChange,
         onLyricsChange = viewModel::onLyricsChange,
+        onInsertSectionTag = viewModel::onInsertSectionTag,
+        onToggleSyllables = viewModel::onToggleSyllables,
         onTogglePin = viewModel::onTogglePin,
         onShareClick = {
             val shareDraft = uiState.draft.copy(
@@ -172,12 +210,18 @@ fun EditorScreen(
         },
         onRequestDeleteDraft = viewModel::onRequestDeleteDraft,
         onRecordTap = handleRecordTap,
+        onSelectTake = viewModel::onSelectTake,
         onPlayPauseTap = viewModel::onPlayPauseClick,
         onSeekToFraction = viewModel::onSeekToFraction,
         onToggleLoop = viewModel::onToggleLoop,
+        onCycleSpeed = viewModel::onCycleSpeed,
+        onAdjustBpm = viewModel::onAdjustBpm,
+        onTapTempo = viewModel::onTapTempo,
+        onToggleMetronome = viewModel::onToggleMetronome,
         onRequestDeleteAudio = viewModel::onRequestDeleteAudio,
         onDismissReplaceAudio = viewModel::dismissReplaceAudioDialog,
         onConfirmReplaceAudio = viewModel::confirmReplaceAudio,
+        onConfirmAddNewTake = viewModel::confirmAddNewTake,
         onDismissDeleteAudio = viewModel::dismissDeleteAudioDialog,
         onConfirmDeleteAudio = viewModel::confirmDeleteAudio,
         onDismissDeleteDraft = viewModel::dismissDeleteDraftDialog,
@@ -191,18 +235,27 @@ internal fun EditorContent(
     uiState: EditorUiState,
     snackbarHostState: SnackbarHostState,
     onBackClick: () -> Unit,
+    onTabChange: (EditorTab) -> Unit,
     onTitleChange: (String) -> Unit,
     onLyricsChange: (String) -> Unit,
+    onInsertSectionTag: (String) -> Unit,
+    onToggleSyllables: () -> Unit,
     onTogglePin: () -> Unit,
     onShareClick: () -> Unit,
     onRequestDeleteDraft: () -> Unit,
-    onRecordTap: () -> Unit,
+    onRecordTap: (Boolean) -> Unit,
+    onSelectTake: (String) -> Unit,
     onPlayPauseTap: () -> Unit,
     onSeekToFraction: (Float) -> Unit,
     onToggleLoop: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onAdjustBpm: (Int) -> Unit,
+    onTapTempo: () -> Unit,
+    onToggleMetronome: () -> Unit,
     onRequestDeleteAudio: () -> Unit,
     onDismissReplaceAudio: () -> Unit,
     onConfirmReplaceAudio: () -> Unit,
+    onConfirmAddNewTake: () -> Unit,
     onDismissDeleteAudio: () -> Unit,
     onConfirmDeleteAudio: () -> Unit,
     onDismissDeleteDraft: () -> Unit,
@@ -229,83 +282,69 @@ internal fun EditorContent(
             EditorTopBar(
                 draft = uiState.draft,
                 saveStatus = uiState.saveStatus,
+                activeTab = uiState.activeTab,
                 onBackClick = onBackClick,
+                onTabChange = onTabChange,
                 onTogglePin = onTogglePin,
                 onShareClick = onShareClick,
                 onDeleteClick = onRequestDeleteDraft
             )
 
-            // Distraction-free lyric writing surface
-            Column(
+            AnimatedContent(
+                targetState = uiState.activeTab,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 })
+                        .togetherWith(fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 18 })
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 10.dp)
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    if (uiState.title.isEmpty()) {
-                        Text(
-                            text = "Untitled song idea...",
-                            style = LyricTitleTextStyle,
-                            color = InkTertiary
+                    .weight(1f),
+                label = "editorTabSwitch"
+            ) { tab ->
+                when (tab) {
+                    EditorTab.WRITE -> {
+                        WriteLyricsBody(
+                            uiState = uiState,
+                            isRecording = isRecordingThisDraft,
+                            isPlaying = isPlayingThisDraft,
+                            isActivePlayback = isActivePlaybackForThisDraft,
+                            onTitleChange = onTitleChange,
+                            onLyricsChange = onLyricsChange,
+                            onInsertSectionTag = onInsertSectionTag,
+                            onToggleSyllables = onToggleSyllables,
+                            onSelectTake = onSelectTake,
+                            onAddNewTakeTap = { onRecordTap(true) },
+                            onRecordTap = { onRecordTap(false) },
+                            onPlayPauseTap = onPlayPauseTap,
+                            onSeekToFraction = onSeekToFraction,
+                            onToggleLoop = onToggleLoop,
+                            onCycleSpeed = onCycleSpeed,
+                            onDeleteAudioTap = onRequestDeleteAudio
                         )
                     }
-                    BasicTextField(
-                        value = uiState.title,
-                        onValueChange = onTitleChange,
-                        textStyle = LyricTitleTextStyle.copy(color = InkPrimary),
-                        cursorBrush = SolidColor(Obsidian),
-                        singleLine = false,
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = HairlineBorder.copy(alpha = 0.7f), thickness = 1.dp)
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 260.dp)
-                ) {
-                    if (uiState.lyrics.isEmpty()) {
-                        Text(
-                            text = "Jot down your verse, hook, chords, or mixed Hindi / Urdu / English lines...",
-                            style = LyricEditorTextStyle,
-                            color = InkTertiary
+                    EditorTab.STUDIO -> {
+                        StudioHeroBody(
+                            uiState = uiState,
+                            isRecording = isRecordingThisDraft,
+                            isPlaying = isPlayingThisDraft,
+                            isActivePlayback = isActivePlaybackForThisDraft,
+                            onSwitchToWrite = { onTabChange(EditorTab.WRITE) },
+                            onRecordTap = { onRecordTap(false) },
+                            onAddNewTakeTap = { onRecordTap(true) },
+                            onSelectTake = onSelectTake,
+                            onPlayPauseTap = onPlayPauseTap,
+                            onSeekToFraction = onSeekToFraction,
+                            onToggleLoop = onToggleLoop,
+                            onCycleSpeed = onCycleSpeed,
+                            onAdjustBpm = onAdjustBpm,
+                            onTapTempo = onTapTempo,
+                            onToggleMetronome = onToggleMetronome,
+                            onDeleteAudioTap = onRequestDeleteAudio
                         )
                     }
-                    BasicTextField(
-                        value = uiState.lyrics,
-                        onValueChange = onLyricsChange,
-                        textStyle = LyricEditorTextStyle.copy(color = InkPrimary),
-                        cursorBrush = SolidColor(Obsidian),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 260.dp)
-                    )
                 }
-
-                Spacer(modifier = Modifier.height(20.dp))
             }
-
-            // Docked audio bar stays pinned above the soft keyboard
-            DockedAudioBar(
-                draft = uiState.draft,
-                isRecording = isRecordingThisDraft,
-                recordingState = uiState.recordingState,
-                isPlaying = isPlayingThisDraft,
-                playbackState = uiState.playbackState,
-                isActivePlayback = isActivePlaybackForThisDraft,
-                onRecordTap = onRecordTap,
-                onPlayPauseTap = onPlayPauseTap,
-                onSeekToFraction = onSeekToFraction,
-                onToggleLoop = onToggleLoop,
-                onDeleteAudioTap = onRequestDeleteAudio
-            )
         }
     }
 
@@ -315,26 +354,31 @@ internal fun EditorContent(
             containerColor = CardWhite,
             title = {
                 Text(
-                    text = "Replace existing melody?",
+                    text = "Record melody take",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary
                 )
             },
             text = {
                 Text(
-                    text = "Recording a new clip will replace the current voice memo attached to this draft.",
+                    text = "Save this as a brand new take (recommended) or replace the currently selected take?",
                     style = MaterialTheme.typography.bodyMedium,
                     color = InkSecondary
                 )
             },
             confirmButton = {
-                TextButton(onClick = onConfirmReplaceAudio) {
-                    Text("Record New", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = onConfirmAddNewTake) {
+                    Text("Add Take", color = InkPrimary, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismissReplaceAudio) {
-                    Text("Keep Existing", color = InkPrimary)
+                Row {
+                    TextButton(onClick = onDismissReplaceAudio) {
+                        Text("Cancel", color = InkSecondary)
+                    }
+                    TextButton(onClick = onConfirmReplaceAudio) {
+                        Text("Replace", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         )
@@ -346,21 +390,21 @@ internal fun EditorContent(
             containerColor = CardWhite,
             title = {
                 Text(
-                    text = "Remove voice memo?",
+                    text = "Remove active audio take?",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary
                 )
             },
             text = {
                 Text(
-                    text = "Your written lyrics will stay untouched, and only the audio recording will be deleted.",
+                    text = "Your lyrics stay untouched. Only the active audio take will be deleted.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = InkSecondary
                 )
             },
             confirmButton = {
                 TextButton(onClick = onConfirmDeleteAudio) {
-                    Text("Remove Audio", color = DangerRed, fontWeight = FontWeight.SemiBold)
+                    Text("Remove", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -384,14 +428,14 @@ internal fun EditorContent(
             },
             text = {
                 Text(
-                    text = "This permanently deletes both the lyrics and any attached melody clip.",
+                    text = "This permanently deletes the lyrics and all attached audio takes.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = InkSecondary
                 )
             },
             confirmButton = {
                 TextButton(onClick = onConfirmDeleteDraft) {
-                    Text("Delete", color = DangerRed, fontWeight = FontWeight.SemiBold)
+                    Text("Delete", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -407,135 +451,633 @@ internal fun EditorContent(
 private fun EditorTopBar(
     draft: Draft,
     saveStatus: SaveStatus,
+    activeTab: EditorTab,
     onBackClick: () -> Unit,
+    onTabChange: (EditorTab) -> Unit,
     onTogglePin: () -> Unit,
     onShareClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
-    val dateLabel = remember(draft.updatedAt) {
-        SimpleDateFormat("d MMM · h:mm a", Locale.getDefault()).format(Date(draft.updatedAt))
-    }
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        CircleActionButton(
-            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-            contentDescription = "Back to drafts",
-            onClick = onBackClick,
-            size = 42.dp
-        )
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = InkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (saveStatus != SaveStatus.IDLE) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (saveStatus == SaveStatus.SAVING) AmberDot else Color(0xFF4F9A75)
-                            )
+            // Black circular back/studio badge like middle World Time screen
+            Surface(
+                shape = CircleShape,
+                color = Obsidian,
+                modifier = Modifier
+                    .size(40.dp)
+                    .bounceClick(onClick = onBackClick)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "Back",
+                        tint = CardWhite,
+                        modifier = Modifier.size(22.dp)
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (saveStatus == SaveStatus.SAVING) "Saving..." else "Saved offline",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = InkTertiary
-                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = saveStatus != SaveStatus.IDLE,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, HairlineBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (saveStatus == SaveStatus.SAVING) AmberDot else SuccessGreen
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (saveStatus == SaveStatus.SAVING) "Saving" else "Saved",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                            color = InkSecondary
+                        )
+                    }
                 }
             }
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            CircleActionButton(
-                icon = Icons.Rounded.PushPin,
-                contentDescription = if (draft.isPinned) "Unpin draft" else "Pin draft",
-                onClick = onTogglePin,
-                isActive = draft.isPinned,
-                size = 40.dp
+            // Exact 12h | 24h sliding pill toggle from World Time center phone
+            SlidingPillToggle(
+                leftLabel = "Write",
+                rightLabel = "Studio",
+                isRightSelected = activeTab == EditorTab.STUDIO,
+                onSelect = { isStudio ->
+                    onTabChange(if (isStudio) EditorTab.STUDIO else EditorTab.WRITE)
+                }
             )
-            CircleActionButton(
-                icon = Icons.Rounded.Share,
-                contentDescription = "Share draft",
-                onClick = onShareClick,
-                size = 40.dp
-            )
-            CircleActionButton(
-                icon = Icons.Rounded.DeleteOutline,
-                contentDescription = "Delete draft",
-                onClick = onDeleteClick,
-                size = 40.dp
-            )
+
+            Box {
+                Surface(
+                    shape = CircleShape,
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .bounceClick { menuExpanded = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = "Draft actions",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = CardWhite
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (draft.isPinned) "Unpin draft" else "Pin draft", color = InkPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = InkPrimary)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onTogglePin()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share lyrics & audio", color = InkPrimary) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Share, contentDescription = null, tint = InkPrimary)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onShareClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete draft", color = RecordingCoral) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = RecordingCoral)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDeleteClick()
+                        }
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun CircleActionButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    isActive: Boolean = false,
-    size: androidx.compose.ui.unit.Dp = 40.dp
+private fun WriteLyricsBody(
+    uiState: EditorUiState,
+    isRecording: Boolean,
+    isPlaying: Boolean,
+    isActivePlayback: Boolean,
+    onTitleChange: (String) -> Unit,
+    onLyricsChange: (String) -> Unit,
+    onInsertSectionTag: (String) -> Unit,
+    onToggleSyllables: () -> Unit,
+    onSelectTake: (String) -> Unit,
+    onAddNewTakeTap: () -> Unit,
+    onRecordTap: () -> Unit,
+    onPlayPauseTap: () -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onToggleLoop: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onDeleteAudioTap: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (isActive) Obsidian else CardWhite,
-        border = if (isActive) null else BorderStroke(1.dp, HairlineBorder),
-        modifier = Modifier.size(size)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (isActive) CardWhite else InkPrimary,
-                modifier = Modifier.size(20.dp)
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+        ) {
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Editable Title
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (uiState.title.isEmpty()) {
+                    Text(
+                        text = "Untitled song idea...",
+                        style = LyricTitleTextStyle,
+                        color = InkTertiary
+                    )
+                }
+                BasicTextField(
+                    value = uiState.title,
+                    onValueChange = onTitleChange,
+                    textStyle = LyricTitleTextStyle.copy(color = InkPrimary),
+                    cursorBrush = SolidColor(Obsidian),
+                    singleLine = false,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Quick songwriter chips: Section tags + Syllable meter toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf("Verse", "Chorus", "Bridge", "Hook").forEach { tag ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CardWhite,
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier.bounceClick { onInsertSectionTag(tag) }
+                    ) {
+                        Text(
+                            text = "+ $tag",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                            color = InkSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (uiState.showSyllables) Obsidian else CardWhite,
+                    border = if (uiState.showSyllables) null else BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier.bounceClick(onClick = onToggleSyllables)
+                ) {
+                    Text(
+                        text = "Meter",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                        color = if (uiState.showSyllables) CardWhite else InkSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.7f), thickness = 1.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Lyrics editor + optional live syllable meter gutter
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 240.dp)
+                ) {
+                    if (uiState.lyrics.isEmpty()) {
+                        Text(
+                            text = "Write lyrics in English, Devanagari, or Romanized Hindi/Urdu...\n\nTap Record below to capture a melody while reading your words.",
+                            style = LyricEditorTextStyle,
+                            color = InkTertiary
+                        )
+                    }
+                    BasicTextField(
+                        value = uiState.lyrics,
+                        onValueChange = onLyricsChange,
+                        textStyle = LyricEditorTextStyle.copy(color = InkPrimary),
+                        cursorBrush = SolidColor(Obsidian),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 240.dp)
+                    )
+                }
+
+                AnimatedVisibility(visible = uiState.showSyllables && uiState.lyrics.isNotBlank()) {
+                    Column(
+                        modifier = Modifier.padding(start = 10.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        uiState.lyrics.lines().forEach { line ->
+                            val count = SyllableCounter.countLine(line)
+                            Box(
+                                contentAlignment = Alignment.CenterEnd,
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    text = if (count > 0) "$count" else "·",
+                                    style = CompactTimerTextStyle.copy(fontSize = 11.sp),
+                                    color = if (count > 0) InkSecondary else InkTertiary.copy(alpha = 0.4f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
+
+        // Keyboard-pinned Monochrome Audio Bar
+        MonochromeAudioDock(
+            draft = uiState.draft,
+            isRecording = isRecording,
+            recordingState = uiState.recordingState,
+            isPlaying = isPlaying,
+            playbackState = uiState.playbackState,
+            isActivePlayback = isActivePlayback,
+            onSelectTake = onSelectTake,
+            onAddNewTakeTap = onAddNewTakeTap,
+            onRecordTap = onRecordTap,
+            onPlayPauseTap = onPlayPauseTap,
+            onSeekToFraction = onSeekToFraction,
+            onToggleLoop = onToggleLoop,
+            onCycleSpeed = onCycleSpeed,
+            onDeleteAudioTap = onDeleteAudioTap
+        )
     }
 }
 
 @Composable
-private fun DockedAudioBar(
+private fun StudioHeroBody(
+    uiState: EditorUiState,
+    isRecording: Boolean,
+    isPlaying: Boolean,
+    isActivePlayback: Boolean,
+    onSwitchToWrite: () -> Unit,
+    onRecordTap: () -> Unit,
+    onAddNewTakeTap: () -> Unit,
+    onSelectTake: (String) -> Unit,
+    onPlayPauseTap: () -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onToggleLoop: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onAdjustBpm: (Int) -> Unit,
+    onTapTempo: () -> Unit,
+    onToggleMetronome: () -> Unit,
+    onDeleteAudioTap: () -> Unit
+) {
+    val activeTake = uiState.draft.activeTake
+    val displayMs = when {
+        isRecording -> uiState.recordingState.elapsedMs
+        isActivePlayback -> uiState.playbackState.positionMs
+        else -> activeTake?.durationMs ?: 0L
+    }
+    val totalSeconds = (displayMs / 1000L).toInt()
+    val minutes = totalSeconds / 60
+    val dateLine = remember(uiState.draft.updatedAt) {
+        SimpleDateFormat("EEE,\nd MMM", Locale.getDefault()).format(Date(uiState.draft.updatedAt))
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 96.dp)
+        ) {
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Hero Stacked Clock + Rolling Seconds Drum (Center Phone of World Time reference!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = String.format(Locale.US, "%02d", minutes),
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 68.sp,
+                            lineHeight = 68.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = (-2.5).sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%02d", totalSeconds % 60),
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 68.sp,
+                            lineHeight = 68.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = (-2.5).sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (isRecording) RecordingCoral else InkPrimary
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = dateLine,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            lineHeight = 25.sp
+                        ),
+                        color = InkPrimary
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        RollingSecondsDrum(
+                            totalSeconds = totalSeconds,
+                            isLive = isRecording || isPlaying
+                        )
+
+                        Column {
+                            Text(
+                                text = "${uiState.draft.wordCount()} words",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = InkSecondary
+                            )
+                            Text(
+                                text = "${uiState.bpm} BPM",
+                                style = CompactTimerTextStyle,
+                                color = InkPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Large bold Song Title like "Los Angeles, California, USA"
+            Text(
+                text = uiState.title.ifBlank { uiState.draft.displayTitle() },
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = 28.sp,
+                    lineHeight = 34.sp
+                ),
+                color = InkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.bounceClick(onClick = onSwitchToWrite)
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Multi-Take selector pills
+            TakeSelectorRow(
+                takes = uiState.draft.effectiveTakes,
+                activeTakeId = activeTake?.id,
+                isRecording = isRecording,
+                onSelectTake = onSelectTake,
+                onAddNewTakeTap = onAddNewTakeTap
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Timeline Ruler + Floating Black Card (Right Phone of World Time reference!)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = SoftSurface,
+                border = BorderStroke(1.dp, HairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    WaveformScrubber(
+                        samples = if (isRecording) uiState.recordingState.liveLevels else uiState.draft.effectiveWaveform,
+                        progress = when {
+                            isRecording -> 1f
+                            isActivePlayback -> uiState.playbackState.progress
+                            else -> 0f
+                        },
+                        isRecording = isRecording,
+                        interactive = activeTake != null && !isRecording,
+                        onSeek = onSeekToFraction,
+                        showRulerTicks = true
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Floating Jet-Black Algiers-style card inside Timeline
+                    val takeIndex = uiState.draft.effectiveTakes.indexOfFirst { it.id == activeTake?.id }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Obsidian,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = when {
+                                        isRecording -> "RECORDING LIVE"
+                                        takeIndex >= 0 -> "TAKE ${takeIndex + 1} · ${uiState.playbackState.playbackSpeed}x"
+                                        else -> "NO AUDIO ATTACHED"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                    color = CardWhite.copy(alpha = 0.65f)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (activeTake != null) "Tap Play or drag ruler" else "Tap mic below to record",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                    color = CardWhite
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (activeTake != null && !isRecording) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = CardWhite.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .bounceClick(onClick = onPlayPauseTap)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                                tint = CardWhite,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = formatClockDurationMs(displayMs),
+                                    style = TabularTimerTextStyle.copy(fontSize = 24.sp),
+                                    color = CardWhite
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeTake != null && !isRecording) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SmallControlPill(
+                                label = if (uiState.playbackState.isLooping) "Loop On" else "Loop Off",
+                                selected = uiState.playbackState.isLooping,
+                                onClick = onToggleLoop,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmallControlPill(
+                                label = "Speed ${uiState.playbackState.playbackSpeed}x",
+                                selected = uiState.playbackState.playbackSpeed != 1.0f,
+                                onClick = onCycleSpeed,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmallControlPill(
+                                label = "Delete Take",
+                                selected = false,
+                                isDestructive = true,
+                                onClick = onDeleteAudioTap,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Offline Click Metronome + Tap Tempo card
+            MetronomeCard(
+                bpm = uiState.bpm,
+                metronomeState = uiState.metronomeState,
+                onAdjustBpm = onAdjustBpm,
+                onTapTempo = onTapTempo,
+                onToggleMetronome = onToggleMetronome
+            )
+        }
+
+        // Exact 3-Circle Floating Dock at bottom of Studio screen
+        FloatingThreeCircleDock(
+            destinations = listOf(
+                DockDestination(Icons.Rounded.EditNote, "Write lyrics"),
+                DockDestination(
+                    if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    if (isRecording) "Stop recording" else "Record melody"
+                ),
+                DockDestination(Icons.Rounded.GraphicEq, "Studio timeline")
+            ),
+            selectedIndex = if (isRecording) 1 else 2,
+            onSelect = { idx ->
+                when (idx) {
+                    0 -> onSwitchToWrite()
+                    1 -> onRecordTap()
+                    2 -> Unit
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp)
+        )
+    }
+}
+
+@Composable
+private fun MonochromeAudioDock(
     draft: Draft,
     isRecording: Boolean,
     recordingState: RecordingState,
     isPlaying: Boolean,
     playbackState: PlaybackState,
     isActivePlayback: Boolean,
+    onSelectTake: (String) -> Unit,
+    onAddNewTakeTap: () -> Unit,
     onRecordTap: () -> Unit,
     onPlayPauseTap: () -> Unit,
     onSeekToFraction: (Float) -> Unit,
     onToggleLoop: () -> Unit,
+    onCycleSpeed: () -> Unit,
     onDeleteAudioTap: () -> Unit
 ) {
-    val hasClip = draft.hasAudio
+    val activeTake = draft.activeTake
+    val hasClip = activeTake != null
     val totalMs = when {
         isRecording -> recordingState.elapsedMs
         isActivePlayback && playbackState.durationMs > 0L -> playbackState.durationMs
-        else -> draft.audioDurationMs
+        else -> activeTake?.durationMs ?: 0L
     }
     val currentMs = when {
         isRecording -> recordingState.elapsedMs
@@ -558,31 +1100,39 @@ private fun DockedAudioBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Strip 1: Waveform / status + tabular timer
+            if (draft.effectiveTakes.isNotEmpty() && !isRecording) {
+                TakeSelectorRow(
+                    takes = draft.effectiveTakes,
+                    activeTakeId = activeTake?.id,
+                    isRecording = false,
+                    onSelectTake = onSelectTake,
+                    onAddNewTakeTap = onAddNewTakeTap
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             if (isRecording || hasClip) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isRecording) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(RecordingCoral)
-                        )
+                        PulseRecordOrb(isRecording = true)
                         Spacer(modifier = Modifier.width(6.dp))
+                    } else if (isPlaying) {
+                        AnimatedEqualizerBars(isActive = true, color = Obsidian)
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
                         text = formatClockDurationMs(currentMs),
-                        style = TabularTimerTextStyle,
+                        style = CompactTimerTextStyle,
                         color = if (isRecording) RecordingCoral else InkPrimary
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     WaveformScrubber(
-                        samples = if (isRecording) recordingState.liveLevels else draft.waveformSamples,
+                        samples = if (isRecording) recordingState.liveLevels else draft.effectiveWaveform,
                         progress = progress,
                         isRecording = isRecording,
                         interactive = hasClip && !isRecording,
@@ -592,63 +1142,40 @@ private fun DockedAudioBar(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = if (isRecording) "REC" else formatClockDurationMs(totalMs),
-                        style = TabularTimerTextStyle,
+                        style = CompactTimerTextStyle,
                         color = if (isRecording) RecordingCoral else InkTertiary
                     )
                 }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Tap Record to hum a melody while typing",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = InkTertiary
-                    )
-                    Text(
-                        text = "00:00",
-                        style = TabularTimerTextStyle,
-                        color = InkTertiary
-                    )
-                }
+                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Strip 2: Tactile pastel action tiles inspired by Speak Sync
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val recordTileColor by animateColorAsState(
-                    targetValue = if (isRecording) RecordingCoral else BlushTile,
-                    label = "recordTileBg"
+                val recBg by animateColorAsState(
+                    targetValue = if (isRecording) RecordingCoral else Obsidian,
+                    label = "recBg"
                 )
-                val recordContentColor = if (isRecording) CardWhite else InkPrimary
-
                 Surface(
-                    onClick = onRecordTap,
-                    shape = RoundedCornerShape(16.dp),
-                    color = recordTileColor,
+                    shape = RoundedCornerShape(22.dp),
+                    color = recBg,
                     modifier = Modifier
                         .weight(1.25f)
-                        .height(48.dp)
+                        .height(44.dp)
+                        .bounceClick(onClick = onRecordTap)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
                         Icon(
-                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.RadioButtonChecked,
-                            contentDescription = if (isRecording) "Stop recording" else "Start recording",
-                            tint = recordContentColor,
-                            modifier = Modifier.size(19.dp)
+                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isRecording) "Stop recording" else "Record",
+                            tint = CardWhite,
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -661,110 +1188,98 @@ private fun DockedAudioBar(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = recordContentColor,
-                            maxLines = 1
+                            color = CardWhite
                         )
                     }
                 }
 
-                val playTileColor by animateColorAsState(
+                val playBg by animateColorAsState(
                     targetValue = when {
                         !hasClip || isRecording -> WarmSand
                         isPlaying -> Obsidian
-                        else -> SageTile
+                        else -> SoftSurface
                     },
-                    label = "playTileBg"
+                    label = "playBg"
                 )
-                val playContentColor = when {
-                    !hasClip || isRecording -> InkTertiary
-                    isPlaying -> CardWhite
-                    else -> InkPrimary
-                }
-
                 Surface(
-                    onClick = onPlayPauseTap,
-                    enabled = hasClip && !isRecording,
-                    shape = RoundedCornerShape(16.dp),
-                    color = playTileColor,
+                    shape = CircleShape,
+                    color = playBg,
+                    border = if (hasClip && !isPlaying && !isRecording) BorderStroke(1.dp, HairlineBorder) else null,
                     modifier = Modifier
-                        .weight(1.15f)
-                        .height(48.dp)
+                        .size(44.dp)
+                        .bounceClick(enabled = hasClip && !isRecording, onClick = onPlayPauseTap)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp)
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = playContentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isPlaying) "Pause" else "Play",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = playContentColor,
-                            maxLines = 1
+                            tint = when {
+                                !hasClip || isRecording -> InkTertiary
+                                isPlaying -> CardWhite
+                                else -> InkPrimary
+                            },
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
 
-                val loopTileColor by animateColorAsState(
-                    targetValue = if (playbackState.isLooping) PeriwinkleTile else WarmSand,
-                    label = "loopTileBg"
-                )
-
                 Surface(
-                    onClick = onToggleLoop,
-                    enabled = hasClip && !isRecording,
-                    shape = RoundedCornerShape(16.dp),
-                    color = loopTileColor,
+                    shape = CircleShape,
+                    color = if (playbackState.isLooping) Obsidian else SoftSurface,
+                    border = if (playbackState.isLooping) null else BorderStroke(1.dp, HairlineBorder),
                     modifier = Modifier
-                        .weight(0.95f)
-                        .height(48.dp)
+                        .size(44.dp)
+                        .bounceClick(enabled = hasClip && !isRecording, onClick = onToggleLoop)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Repeat,
-                            contentDescription = "Toggle loop",
-                            tint = if (hasClip && !isRecording) InkPrimary else InkTertiary,
+                            contentDescription = "Loop",
+                            tint = when {
+                                !hasClip || isRecording -> InkTertiary
+                                playbackState.isLooping -> CardWhite
+                                else -> InkPrimary
+                            },
                             modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Loop",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = if (hasClip && !isRecording) InkPrimary else InkTertiary,
-                            maxLines = 1
                         )
                     }
                 }
 
                 if (hasClip && !isRecording) {
                     Surface(
-                        onClick = onDeleteAudioTap,
-                        shape = RoundedCornerShape(16.dp),
-                        color = WarmSand,
-                        modifier = Modifier.size(48.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        color = SoftSurface,
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .height(44.dp)
+                            .bounceClick(onClick = onCycleSpeed)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = "${playbackState.playbackSpeed}x",
+                                style = CompactTimerTextStyle,
+                                color = InkPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = SoftSurface,
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .bounceClick(onClick = onDeleteAudioTap)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Remove audio clip",
+                                contentDescription = "Delete take",
                                 tint = InkSecondary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -774,50 +1289,326 @@ private fun DockedAudioBar(
     }
 }
 
+@Composable
+private fun TakeSelectorRow(
+    takes: List<AudioTake>,
+    activeTakeId: String?,
+    isRecording: Boolean,
+    onSelectTake: (String) -> Unit,
+    onAddNewTakeTap: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        takes.forEachIndexed { index, take ->
+            val selected = take.id == activeTakeId
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) Obsidian else CardWhite,
+                border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+                modifier = Modifier.bounceClick(enabled = !isRecording) {
+                    onSelectTake(take.id)
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Take ${index + 1}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                        color = if (selected) CardWhite else InkPrimary
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = formatClockDurationMs(take.durationMs),
+                        style = CompactTimerTextStyle.copy(fontSize = 11.sp),
+                        color = if (selected) CardWhite.copy(alpha = 0.72f) else InkTertiary
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = CardWhite,
+            border = BorderStroke(1.dp, HairlineBorder),
+            modifier = Modifier.bounceClick(enabled = !isRecording, onClick = onAddNewTakeTap)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "New take",
+                    tint = InkPrimary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "New Take",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                    color = InkPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetronomeCard(
+    bpm: Int,
+    metronomeState: MetronomeState,
+    onAdjustBpm: (Int) -> Unit,
+    onTapTempo: () -> Unit,
+    onToggleMetronome: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = CardWhite,
+        border = BorderStroke(1.dp, HairlineBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "METRONOME & TEMPO",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.sp,
+                            letterSpacing = 0.6.sp
+                        ),
+                        color = InkTertiary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = "$bpm",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 26.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = InkPrimary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "BPM",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = InkSecondary,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                }
+
+                // 4 animated beat dots
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (beat in 1..4) {
+                        val isActiveBeat = metronomeState.isRunning && metronomeState.currentBeat == beat
+                        val dotScale by animateFloatAsState(
+                            targetValue = if (isActiveBeat) 1.35f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessHigh),
+                            label = "beat$beat"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .scale(dotScale)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isActiveBeat && beat == 1 -> RecordingCoral
+                                        isActiveBeat -> Obsidian
+                                        else -> WarmSand
+                                    }
+                                )
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = SoftSurface,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .bounceClick { onAdjustBpm(-2) }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease BPM", tint = InkPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = SoftSurface,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .bounceClick { onAdjustBpm(+2) }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Increase BPM", tint = InkPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = SoftSurface,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .bounceClick(onClick = onTapTempo)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = InkPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tap Tempo", style = MaterialTheme.typography.labelMedium, color = InkPrimary)
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (metronomeState.isRunning) Obsidian else SoftSurface,
+                    border = if (metronomeState.isRunning) null else BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .bounceClick(onClick = onToggleMetronome)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (metronomeState.isRunning) Icons.Rounded.Stop else Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = if (metronomeState.isRunning) CardWhite else InkPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (metronomeState.isRunning) "Click On" else "Click Off",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (metronomeState.isRunning) CardWhite else InkPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallControlPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isDestructive: Boolean = false
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) Obsidian else CardWhite,
+        border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+        modifier = modifier
+            .height(34.dp)
+            .bounceClick(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                color = when {
+                    isDestructive -> RecordingCoral
+                    selected -> CardWhite
+                    else -> InkPrimary
+                },
+                maxLines = 1
+            )
+        }
+    }
+}
+
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
-private fun EditorScreenPreview() {
+private fun EditorStudioPreview() {
     LyricPadTheme {
+        val take1 = AudioTake(
+            id = "t1",
+            fileName = "t1.m4a",
+            durationMs = 15_000L,
+            waveformSamples = listOf(18, 35, 62, 48, 22, 74, 88, 64, 42, 28, 55, 80, 52, 34, 24, 60)
+        )
         EditorContent(
             uiState = EditorUiState(
                 draft = Draft(
-                    id = "preview",
-                    title = "Rahein (राहें)",
-                    lyrics = "Khamosh galiyon mein\nचाँदनी भी ठहर गई है आज\nHold the chorus on F#m — hum softly.",
-                    audioFileName = "demo.m4a",
-                    audioDurationMs = 24_000L,
-                    waveformSamples = listOf(
-                        18, 32, 54, 41, 22, 68, 84, 72, 46, 30, 58, 90,
-                        74, 45, 29, 60, 78, 52, 34, 24, 48, 66, 40, 26
-                    ),
+                    id = "p1",
+                    title = "Los Angeles, California",
+                    lyrics = "[Verse]\nKhamosh galiyon mein\nचाँदनी भी ठहर गई है आज",
+                    takes = listOf(take1),
+                    activeTakeId = "t1",
+                    bpm = 96,
                     isPinned = true
                 ),
-                title = "Rahein (राहें)",
-                lyrics = "Khamosh galiyon mein\nचाँदनी भी ठहर गई है आज\nHold the chorus on F#m — hum softly.",
+                title = "Los Angeles, California",
+                lyrics = "[Verse]\nKhamosh galiyon mein\nचाँदनी भी ठहर गई है आज",
+                bpm = 96,
                 isLoaded = true,
                 saveStatus = SaveStatus.SAVED,
+                activeTab = EditorTab.STUDIO,
                 playbackState = PlaybackState(
-                    activeDraftId = "preview",
+                    activeDraftId = "p1",
                     isPlaying = false,
-                    positionMs = 9_000L,
-                    durationMs = 24_000L,
-                    isLooping = true
+                    positionMs = 6_000L,
+                    durationMs = 15_000L
                 )
             ),
             snackbarHostState = remember { SnackbarHostState() },
             onBackClick = {},
+            onTabChange = {},
             onTitleChange = {},
             onLyricsChange = {},
+            onInsertSectionTag = {},
+            onToggleSyllables = {},
             onTogglePin = {},
             onShareClick = {},
             onRequestDeleteDraft = {},
             onRecordTap = {},
+            onSelectTake = {},
             onPlayPauseTap = {},
             onSeekToFraction = {},
             onToggleLoop = {},
+            onCycleSpeed = {},
+            onAdjustBpm = {},
+            onTapTempo = {},
+            onToggleMetronome = {},
             onRequestDeleteAudio = {},
             onDismissReplaceAudio = {},
             onConfirmReplaceAudio = {},
+            onConfirmAddNewTake = {},
             onDismissDeleteAudio = {},
             onConfirmDeleteAudio = {},
             onDismissDeleteDraft = {},

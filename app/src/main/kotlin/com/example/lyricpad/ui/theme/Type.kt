@@ -11,36 +11,36 @@ import androidx.compose.ui.unit.sp
 val Typography = Typography(
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp
+        fontWeight = FontWeight.Normal,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.8).sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 22.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        lineHeight = 28.sp,
+        letterSpacing = (-0.4).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.2).sp
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 25.sp
+        lineHeight = 24.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 21.sp
+        lineHeight = 20.sp
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -50,8 +50,6 @@ val Typography = Typography(
     )
 )
 
-// Generous line height + includeFontPadding = true prevents clipping of
-// Devanagari matras, halants, and mixed Romanized Urdu/Hindi + English lines.
 @Suppress("DEPRECATION")
 val LyricEditorTextStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
@@ -69,14 +67,23 @@ val LyricEditorTextStyle = TextStyle(
 @Suppress("DEPRECATION")
 val LyricTitleTextStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
-    fontWeight = FontWeight.SemiBold,
-    fontSize = 24.sp,
+    fontWeight = FontWeight.Medium,
+    fontSize = 26.sp,
     lineHeight = 34.sp,
-    letterSpacing = (-0.4).sp,
+    letterSpacing = (-0.6).sp,
     platformStyle = PlatformTextStyle(includeFontPadding = true)
 )
 
 val TabularTimerTextStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = FontWeight.Normal,
+    fontSize = 26.sp,
+    lineHeight = 30.sp,
+    letterSpacing = (-0.8).sp,
+    fontFeatureSettings = "tnum"
+)
+
+val CompactTimerTextStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.Medium,
     fontSize = 13.sp,

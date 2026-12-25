@@ -47,7 +47,8 @@ fun MainNavigation(appContainer: AppContainer) {
                         draftId = route.draftId,
                         repository = appContainer.draftRepository,
                         recorder = appContainer.voiceMemoRecorder,
-                        player = appContainer.voiceMemoPlayer
+                        player = appContainer.voiceMemoPlayer,
+                        metronome = appContainer.metronomeEngine
                     )
                 }
                 EditorScreen(

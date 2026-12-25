@@ -1,11 +1,15 @@
 package com.example.lyricpad.data
 
+import com.example.lyricpad.audio.MetronomeEngine
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
+import com.example.lyricpad.data.model.decodeTakesJson
 import com.example.lyricpad.data.model.decodeWaveform
+import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.data.model.formatDurationMs
+import com.example.lyricpad.util.SyllableCounter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -31,12 +35,41 @@ class DraftRepositoryTest {
     }
 
     @Test
-    fun waveformAndDurationFormatting_roundTripCleanly() {
+    fun waveformAndTakesJson_roundTripCleanly() {
         val encoded = encodeWaveform(listOf(10, 55, 120, -4, 88))
         assertEquals("10,55,100,0,88", encoded)
         assertEquals(listOf(10, 55, 100, 0, 88), decodeWaveform(encoded))
         assertEquals("1:05", formatDurationMs(65_000L))
         assertEquals("01:05", formatClockDurationMs(65_000L))
+
+        val draft = Draft(id = "d1", audioFileName = "t1.m4a", audioDurationMs = 9_000L)
+        val rawTakes = encodeTakesJson(draft.effectiveTakes)
+        assertTrue(rawTakes.isNotBlank())
+        val decoded = decodeTakesJson(rawTakes)
+        assertEquals(1, decoded.size)
+        assertEquals("t1.m4a", decoded.first().fileName)
+    }
+
+    @Test
+    fun multiTakeManagement_addsSelectsAndDeletesTakes() = runTest {
+        val store = InMemoryDraftStore()
+        var now = 1_000L
+        val repo = DraftRepository(store = store, ioDispatcher = Dispatchers.Unconfined, clock = { ++now })
+
+        val base = repo.saveTextDraft(Draft(id = "song-1"), "Track", "Line one")
+        val withTake1 = repo.addAudioTake(base, "take1.m4a", 5_000L, listOf(20, 40))
+        val withTake2 = repo.addAudioTake(withTake1, "take2.m4a", 8_000L, listOf(50, 70))
+
+        assertEquals(2, withTake2.effectiveTakes.size)
+        assertEquals("take2.m4a", withTake2.effectiveAudioFileName)
+
+        val firstTakeId = withTake2.effectiveTakes.first().id
+        val selectedFirst = repo.selectActiveTake(withTake2, firstTakeId)
+        assertEquals("take1.m4a", selectedFirst.effectiveAudioFileName)
+
+        val afterDelete = repo.deleteAudioTake(selectedFirst, firstTakeId)
+        assertEquals(1, afterDelete.effectiveTakes.size)
+        assertEquals("take2.m4a", afterDelete.effectiveAudioFileName)
     }
 
     @Test
@@ -76,6 +109,16 @@ class DraftRepositoryTest {
         repo.saveTextDraft(draft, "   ", "\n  ")
         assertNull(repo.getDraft("empty-1"))
     }
+
+    @Test
+    fun tapTempoAndSyllableCounter_computeAccurateMetrics() {
+        val bpm = MetronomeEngine.calculateBpmFromTaps(listOf(0L, 500L, 1000L, 1500L))
+        assertEquals(120, bpm)
+
+        assertEquals(0, SyllableCounter.countLine("[Chorus]"))
+        assertTrue(SyllableCounter.countLine("Midnight highway") >= 4)
+        assertTrue(SyllableCounter.countLine("चाँदनी रात") >= 3)
+    }
 }
 
 class InMemoryDraftStore : DraftStore {
@@ -104,5 +147,5 @@ class InMemoryDraftStore : DraftStore {
     }
 
     override fun getAllReferencedAudioFiles(): Set<String> =
-        map.values.mapNotNull { it.audioFileName }.toSet()
+        map.values.flatMap { it.effectiveTakes.map { t -> t.fileName } }.toSet()
 }

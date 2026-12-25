@@ -11,10 +11,10 @@ private val LyricPadColorScheme = lightColorScheme(
     onPrimaryContainer = InkPrimary,
     secondary = InkSecondary,
     onSecondary = CardWhite,
-    secondaryContainer = SageTile,
+    secondaryContainer = SoftSurface,
     onSecondaryContainer = InkPrimary,
-    tertiary = PeriwinkleTile,
-    onTertiary = InkPrimary,
+    tertiary = InkPrimary,
+    onTertiary = CardWhite,
     background = PaperCanvas,
     onBackground = InkPrimary,
     surface = CardWhite,
@@ -22,7 +22,7 @@ private val LyricPadColorScheme = lightColorScheme(
     surfaceVariant = WarmSand,
     onSurfaceVariant = InkSecondary,
     outline = HairlineBorder,
-    error = DangerRed,
+    error = RecordingCoral,
     onError = CardWhite
 )
 

@@ -73,7 +73,7 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun recordingOverExistingAudio_showsConfirmPromptBeforeReplacing() = runTest(testDispatcher) {
+    fun recordingOverExistingAudio_supportsAddTakeAndReplace() = runTest(testDispatcher) {
         val store = InMemoryDraftStore()
         store.upsertDraft(
             Draft(
@@ -100,7 +100,7 @@ class EditorViewModelTest {
         assertTrue(vm.uiState.value.showReplaceAudioDialog)
         assertFalse(recorder.state.value.isRecording)
 
-        vm.confirmReplaceAudio()
+        vm.confirmAddNewTake()
         advanceUntilIdle()
         assertFalse(vm.uiState.value.showReplaceAudioDialog)
         assertTrue(recorder.state.value.isRecording)
@@ -109,8 +109,9 @@ class EditorViewModelTest {
         advanceUntilIdle()
 
         val updated = store.getDraftById("draft-2")
-        assertEquals("new_take.m4a", updated?.audioFileName)
-        assertEquals(15_000L, updated?.audioDurationMs)
+        assertEquals(2, updated?.effectiveTakes?.size)
+        assertEquals("new_take.m4a", updated?.effectiveAudioFileName)
+        assertEquals(15_000L, updated?.effectiveAudioDurationMs)
         collectJob.cancel()
     }
 
@@ -145,7 +146,7 @@ class EditorViewModelTest {
 
         val updated = store.getDraftById("draft-3")
         assertEquals("Keep these words", updated?.lyrics)
-        assertNull(updated?.audioFileName)
+        assertNull(updated?.effectiveAudioFileName)
         collectJob.cancel()
     }
 }
@@ -182,6 +183,7 @@ class FakePlayerController : AudioPlayerController {
         val playing = _state.value.activeDraftId == draftId && _state.value.isPlaying
         _state.value = _state.value.copy(
             activeDraftId = draftId,
+            activeFileName = audioFileName,
             isPlaying = !playing,
             durationMs = fallbackDurationMs
         )
@@ -191,9 +193,19 @@ class FakePlayerController : AudioPlayerController {
         _state.value = _state.value.copy(isLooping = !_state.value.isLooping)
     }
 
+    override fun cyclePlaybackSpeed() {
+        val next = when (_state.value.playbackSpeed) {
+            0.75f -> 1.0f
+            1.0f -> 1.25f
+            else -> 0.75f
+        }
+        _state.value = _state.value.copy(playbackSpeed = next)
+    }
+
     override fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
         _state.value = _state.value.copy(
             activeDraftId = draftId,
+            activeFileName = audioFileName,
             positionMs = (fallbackDurationMs * fraction).toLong(),
             durationMs = fallbackDurationMs
         )
@@ -208,7 +220,10 @@ class FakePlayerController : AudioPlayerController {
     }
 
     override fun stop() {
-        _state.value = PlaybackState(isLooping = _state.value.isLooping)
+        _state.value = PlaybackState(
+            isLooping = _state.value.isLooping,
+            playbackSpeed = _state.value.playbackSpeed
+        )
     }
 
     override fun clearError() {

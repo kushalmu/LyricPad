@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,10 +20,12 @@ import java.io.File
 
 data class PlaybackState(
     val activeDraftId: String? = null,
+    val activeFileName: String? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isLooping: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
     val errorMessage: String? = null
 ) {
     val progress: Float
@@ -54,11 +57,7 @@ class VoiceMemoPlayer(
     override fun togglePlayPause(draftId: String, audioFileName: String, fallbackDurationMs: Long) {
         val current = _state.value
         if (current.activeDraftId == draftId && loadedFileName == audioFileName && mediaPlayer != null) {
-            if (current.isPlaying) {
-                pause()
-            } else {
-                resume()
-            }
+            if (current.isPlaying) pause() else resume()
             return
         }
 
@@ -66,6 +65,7 @@ class VoiceMemoPlayer(
         if (!file.exists()) {
             _state.value = PlaybackState(
                 isLooping = current.isLooping,
+                playbackSpeed = current.playbackSpeed,
                 errorMessage = "Audio file not found on device"
             )
             return
@@ -76,22 +76,49 @@ class VoiceMemoPlayer(
 
     override fun toggleLoop() {
         val nextLooping = !_state.value.isLooping
-        mediaPlayer?.isLooping = nextLooping
+        runCatching { mediaPlayer?.isLooping = nextLooping }
         _state.value = _state.value.copy(isLooping = nextLooping)
+    }
+
+    override fun cyclePlaybackSpeed() {
+        val nextSpeed = when (_state.value.playbackSpeed) {
+            0.75f -> 1.0f
+            1.0f -> 1.25f
+            else -> 0.75f
+        }
+        val player = mediaPlayer
+        if (player != null) {
+            val wasPlaying = runCatching { player.isPlaying }.getOrDefault(false)
+            runCatching {
+                player.playbackParams = PlaybackParams().setSpeed(nextSpeed)
+                if (!wasPlaying && player.isPlaying) {
+                    player.pause()
+                }
+            }
+        }
+        _state.value = _state.value.copy(playbackSpeed = nextSpeed)
     }
 
     override fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
         val clamped = fraction.coerceIn(0f, 1f)
         val player = mediaPlayer
         if (player != null && _state.value.activeDraftId == draftId && loadedFileName == audioFileName) {
-            val total = player.duration.toLong().takeIf { it > 0L } ?: fallbackDurationMs
+            val total = runCatching { player.duration.toLong() }.getOrDefault(0L)
+                .takeIf { it > 0L } ?: fallbackDurationMs
             val targetMs = (total * clamped).toInt().coerceAtLeast(0)
             runCatching { player.seekTo(targetMs) }
             _state.value = _state.value.copy(positionMs = targetMs.toLong(), durationMs = total)
         } else {
             val file = audioFileStore.getAudioFile(audioFileName)
             if (file.exists()) {
-                startPlayingFile(draftId, audioFileName, file, fallbackDurationMs, initialFraction = clamped, autoStart = false)
+                startPlayingFile(
+                    draftId = draftId,
+                    audioFileName = audioFileName,
+                    file = file,
+                    fallbackDurationMs = fallbackDurationMs,
+                    initialFraction = clamped,
+                    autoStart = false
+                )
             }
         }
     }
@@ -104,7 +131,7 @@ class VoiceMemoPlayer(
 
     override fun pause() {
         val player = mediaPlayer ?: return
-        if (player.isPlaying) {
+        if (runCatching { player.isPlaying }.getOrDefault(false)) {
             runCatching { player.pause() }
         }
         progressJob?.cancel()
@@ -120,7 +147,10 @@ class VoiceMemoPlayer(
         releasePlayer()
         abandonAudioFocus()
         loadedFileName = null
-        _state.value = PlaybackState(isLooping = _state.value.isLooping)
+        _state.value = PlaybackState(
+            isLooping = _state.value.isLooping,
+            playbackSpeed = _state.value.playbackSpeed
+        )
     }
 
     override fun clearError() {
@@ -132,7 +162,10 @@ class VoiceMemoPlayer(
     private fun resume() {
         val player = mediaPlayer ?: return
         requestAudioFocus()
-        runCatching { player.start() }
+        runCatching {
+            player.playbackParams = PlaybackParams().setSpeed(_state.value.playbackSpeed)
+            player.start()
+        }
         _state.value = _state.value.copy(isPlaying = true, errorMessage = null)
         startProgressTicker()
     }
@@ -149,6 +182,7 @@ class VoiceMemoPlayer(
         releasePlayer()
 
         val keepLooping = _state.value.isLooping
+        val keepSpeed = _state.value.playbackSpeed
         val player = MediaPlayer()
         try {
             player.setAudioAttributes(
@@ -184,22 +218,27 @@ class VoiceMemoPlayer(
 
             if (autoStart) {
                 requestAudioFocus()
+                runCatching { player.playbackParams = PlaybackParams().setSpeed(keepSpeed) }
                 player.start()
                 _state.value = PlaybackState(
                     activeDraftId = draftId,
+                    activeFileName = audioFileName,
                     isPlaying = true,
                     positionMs = startPosMs.toLong(),
                     durationMs = totalMs,
-                    isLooping = keepLooping
+                    isLooping = keepLooping,
+                    playbackSpeed = keepSpeed
                 )
                 startProgressTicker()
             } else {
                 _state.value = PlaybackState(
                     activeDraftId = draftId,
+                    activeFileName = audioFileName,
                     isPlaying = false,
                     positionMs = startPosMs.toLong(),
                     durationMs = totalMs,
-                    isLooping = keepLooping
+                    isLooping = keepLooping,
+                    playbackSpeed = keepSpeed
                 )
             }
         } catch (e: Exception) {
@@ -208,6 +247,7 @@ class VoiceMemoPlayer(
             loadedFileName = null
             _state.value = PlaybackState(
                 isLooping = keepLooping,
+                playbackSpeed = keepSpeed,
                 errorMessage = e.localizedMessage ?: "Unable to play audio clip"
             )
         }
@@ -227,7 +267,7 @@ class VoiceMemoPlayer(
                     durationMs = dur.coerceAtLeast(_state.value.durationMs)
                 )
                 if (!playing) break
-                delay(50L)
+                delay(45L)
             }
         }
     }

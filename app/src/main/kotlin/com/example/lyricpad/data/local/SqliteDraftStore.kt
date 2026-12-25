@@ -3,22 +3,26 @@ package com.example.lyricpad.data.local
 import android.content.ContentValues
 import android.database.Cursor
 import com.example.lyricpad.data.DraftStore
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ACTIVE_TAKE_ID
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_DURATION_MS
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_FILE_NAME
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BPM
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CREATED_AT
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ID
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_DELETED
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_PINNED
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_LYRICS
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SYNC_STATE
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TAKES_JSON
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TITLE
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_UPDATED_AT
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_WAVEFORM
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.TABLE_DRAFTS
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.TABLE_DRAFTS_FTS
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.SyncState
+import com.example.lyricpad.data.model.decodeTakesJson
 import com.example.lyricpad.data.model.decodeWaveform
+import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 
 class SqliteDraftStore(
@@ -45,38 +49,18 @@ class SqliteDraftStore(
 
         val db = dbHelper.readableDatabase
         val likePattern = "%${escapeLike(trimmed)}%"
-        val ftsQuery = buildFtsPrefixQuery(trimmed)
-
-        val sql = if (ftsQuery != null) {
-            """
-            SELECT DISTINCT d.*
-            FROM $TABLE_DRAFTS d
-            LEFT JOIN $TABLE_DRAFTS_FTS fts ON d.rowid = fts.docid
-            WHERE d.$COL_IS_DELETED = 0
-              AND (
-                  fts.$TABLE_DRAFTS_FTS MATCH ?
-                  OR d.$COL_TITLE LIKE ? ESCAPE '\'
-                  OR d.$COL_LYRICS LIKE ? ESCAPE '\'
-              )
-            ORDER BY d.$COL_IS_PINNED DESC, d.$COL_UPDATED_AT DESC
-            """.trimIndent()
-        } else {
-            """
+        val sql = """
             SELECT *
             FROM $TABLE_DRAFTS
             WHERE $COL_IS_DELETED = 0
-              AND ($COL_TITLE LIKE ? ESCAPE '\' OR $COL_LYRICS LIKE ? ESCAPE '\')
+              AND (
+                  $COL_TITLE LIKE ? ESCAPE '\'
+                  OR $COL_LYRICS LIKE ? ESCAPE '\'
+              )
             ORDER BY $COL_IS_PINNED DESC, $COL_UPDATED_AT DESC
-            """.trimIndent()
-        }
+        """.trimIndent()
 
-        val args = if (ftsQuery != null) {
-            arrayOf(ftsQuery, likePattern, likePattern)
-        } else {
-            arrayOf(likePattern, likePattern)
-        }
-
-        return db.rawQuery(sql, args).use(::readAllDrafts)
+        return db.rawQuery(sql, arrayOf(likePattern, likePattern)).use(::readAllDrafts)
     }
 
     override fun getDraftById(id: String): Draft? {
@@ -97,17 +81,27 @@ class SqliteDraftStore(
 
     override fun upsertDraft(draft: Draft) {
         val db = dbHelper.writableDatabase
+        val activeTake = draft.activeTake
         val values = ContentValues().apply {
             put(COL_ID, draft.id)
             put(COL_TITLE, draft.title)
             put(COL_LYRICS, draft.lyrics)
-            if (draft.audioFileName != null) {
-                put(COL_AUDIO_FILE_NAME, draft.audioFileName)
+            if (activeTake != null) {
+                put(COL_AUDIO_FILE_NAME, activeTake.fileName)
+                put(COL_AUDIO_DURATION_MS, activeTake.durationMs)
+                put(COL_WAVEFORM, encodeWaveform(activeTake.waveformSamples))
             } else {
                 putNull(COL_AUDIO_FILE_NAME)
+                put(COL_AUDIO_DURATION_MS, 0L)
+                put(COL_WAVEFORM, "")
             }
-            put(COL_AUDIO_DURATION_MS, draft.audioDurationMs)
-            put(COL_WAVEFORM, encodeWaveform(draft.waveformSamples))
+            put(COL_TAKES_JSON, encodeTakesJson(draft.effectiveTakes))
+            if (draft.activeTakeId != null) {
+                put(COL_ACTIVE_TAKE_ID, draft.activeTakeId)
+            } else {
+                putNull(COL_ACTIVE_TAKE_ID)
+            }
+            put(COL_BPM, draft.bpm)
             put(COL_IS_PINNED, if (draft.isPinned) 1 else 0)
             put(COL_CREATED_AT, draft.createdAt)
             put(COL_UPDATED_AT, draft.updatedAt)
@@ -132,23 +126,13 @@ class SqliteDraftStore(
     }
 
     override fun getAllReferencedAudioFiles(): Set<String> {
-        val db = dbHelper.readableDatabase
-        val cursor = db.query(
-            TABLE_DRAFTS,
-            arrayOf(COL_AUDIO_FILE_NAME),
-            "$COL_AUDIO_FILE_NAME IS NOT NULL AND $COL_AUDIO_FILE_NAME != ''",
-            null,
-            null,
-            null,
-            null
-        )
-        return cursor.use {
-            val result = mutableSetOf<String>()
-            while (it.moveToNext()) {
-                it.getString(0)?.takeIf { name -> name.isNotBlank() }?.let(result::add)
+        val result = mutableSetOf<String>()
+        getAllActiveDrafts().forEach { draft ->
+            draft.effectiveTakes.forEach { take ->
+                if (take.fileName.isNotBlank()) result.add(take.fileName)
             }
-            result
         }
+        return result
     }
 
     private fun readAllDrafts(cursor: Cursor): List<Draft> {
@@ -162,13 +146,23 @@ class SqliteDraftStore(
     private fun readDraft(cursor: Cursor): Draft {
         val syncRaw = cursor.getString(cursor.getColumnIndexOrThrow(COL_SYNC_STATE))
         val syncState = runCatching { SyncState.valueOf(syncRaw) }.getOrDefault(SyncState.LOCAL_ONLY)
+        val legacyFileName = cursor.getString(cursor.getColumnIndexOrThrow(COL_AUDIO_FILE_NAME))
+        val legacyDuration = cursor.getLong(cursor.getColumnIndexOrThrow(COL_AUDIO_DURATION_MS))
+        val legacyWaveform = decodeWaveform(cursor.getString(cursor.getColumnIndexOrThrow(COL_WAVEFORM)))
+        val takes = decodeTakesJson(cursor.getString(cursor.getColumnIndexOrThrow(COL_TAKES_JSON)))
+        val activeTakeId = cursor.getString(cursor.getColumnIndexOrThrow(COL_ACTIVE_TAKE_ID))
+        val bpm = cursor.getInt(cursor.getColumnIndexOrThrow(COL_BPM)).coerceIn(40, 240)
+
         return Draft(
             id = cursor.getString(cursor.getColumnIndexOrThrow(COL_ID)),
             title = cursor.getString(cursor.getColumnIndexOrThrow(COL_TITLE)).orEmpty(),
             lyrics = cursor.getString(cursor.getColumnIndexOrThrow(COL_LYRICS)).orEmpty(),
-            audioFileName = cursor.getString(cursor.getColumnIndexOrThrow(COL_AUDIO_FILE_NAME)),
-            audioDurationMs = cursor.getLong(cursor.getColumnIndexOrThrow(COL_AUDIO_DURATION_MS)),
-            waveformSamples = decodeWaveform(cursor.getString(cursor.getColumnIndexOrThrow(COL_WAVEFORM))),
+            audioFileName = legacyFileName,
+            audioDurationMs = legacyDuration,
+            waveformSamples = legacyWaveform,
+            takes = takes,
+            activeTakeId = activeTakeId,
+            bpm = bpm,
             isPinned = cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_PINNED)) == 1,
             createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_CREATED_AT)),
             updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_UPDATED_AT)),
@@ -183,15 +177,6 @@ class SqliteDraftStore(
             .replace("%", "\\%")
             .replace("_", "\\_")
 
-    private fun buildFtsPrefixQuery(rawQuery: String): String? {
-        val tokens = rawQuery
-            .split(Regex("\\s+"))
-            .map { token -> token.filter { it.isLetterOrDigit() } }
-            .filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return null
-        return tokens.joinToString(" ") { "$it*" }
-    }
-
     companion object {
         private val ALL_COLUMNS = arrayOf(
             COL_ID,
@@ -200,6 +185,9 @@ class SqliteDraftStore(
             COL_AUDIO_FILE_NAME,
             COL_AUDIO_DURATION_MS,
             COL_WAVEFORM,
+            COL_TAKES_JSON,
+            COL_ACTIVE_TAKE_ID,
+            COL_BPM,
             COL_IS_PINNED,
             COL_CREATED_AT,
             COL_UPDATED_AT,

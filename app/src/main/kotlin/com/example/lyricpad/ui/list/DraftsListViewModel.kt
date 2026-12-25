@@ -19,6 +19,7 @@ import java.util.UUID
 
 data class DraftsListUiState(
     val drafts: List<Draft> = emptyList(),
+    val quickPinDrafts: List<Draft> = emptyList(),
     val totalCount: Int = 0,
     val withAudioCount: Int = 0,
     val searchQuery: String = "",
@@ -53,6 +54,7 @@ class DraftsListViewModel(
     ) { filtered, all, query, filter, playback ->
         DraftsListUiState(
             drafts = filtered,
+            quickPinDrafts = all.filter { it.isPinned || it.hasAudio }.take(5),
             totalCount = all.size,
             withAudioCount = all.count { it.hasAudio },
             searchQuery = query,
@@ -75,13 +77,26 @@ class DraftsListViewModel(
     }
 
     fun onTogglePlayPreview(draft: Draft) {
-        val fileName = draft.audioFileName ?: return
-        player.togglePlayPause(draft.id, fileName, draft.audioDurationMs)
+        val fileName = draft.effectiveAudioFileName ?: return
+        player.togglePlayPause(draft.id, fileName, draft.effectiveAudioDurationMs)
     }
 
     fun onTogglePin(draft: Draft) {
         viewModelScope.launch {
             repository.togglePin(draft.id)
+        }
+    }
+
+    fun onDuplicateDraft(draft: Draft) {
+        viewModelScope.launch {
+            val copyDraft = Draft(
+                id = UUID.randomUUID().toString(),
+                title = "${draft.displayTitle()} (Copy)",
+                lyrics = draft.lyrics,
+                bpm = draft.bpm,
+                isPinned = false
+            )
+            repository.saveTextDraft(copyDraft, copyDraft.title, copyDraft.lyrics, copyDraft.bpm)
         }
     }
 

@@ -17,7 +17,9 @@ object DraftSharer {
             }
         }
 
-        val audioFile = draft.audioFileName?.let { audioFileStore.getAudioFile(it) }?.takeIf { it.exists() }
+        val audioFile = draft.effectiveAudioFileName
+            ?.let { audioFileStore.getAudioFile(it) }
+            ?.takeIf { it.exists() }
 
         val intent = if (audioFile != null) {
             val uri = FileProvider.getUriForFile(

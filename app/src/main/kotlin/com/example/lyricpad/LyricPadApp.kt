@@ -2,6 +2,7 @@ package com.example.lyricpad
 
 import android.app.Application
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.audio.MetronomeEngine
 import com.example.lyricpad.audio.VoiceMemoPlayer
 import com.example.lyricpad.audio.VoiceMemoRecorder
 import com.example.lyricpad.data.DraftRepository
@@ -23,6 +24,7 @@ class AppContainer(application: Application) {
     )
     val voiceMemoRecorder = VoiceMemoRecorder(application, audioFileStore)
     val voiceMemoPlayer = VoiceMemoPlayer(application, audioFileStore)
+    val metronomeEngine = MetronomeEngine()
 }
 
 class LyricPadApp : Application() {

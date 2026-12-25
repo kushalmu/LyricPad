@@ -13,6 +13,7 @@ interface AudioPlayerController {
     val state: StateFlow<PlaybackState>
     fun togglePlayPause(draftId: String, audioFileName: String, fallbackDurationMs: Long = 0L)
     fun toggleLoop()
+    fun cyclePlaybackSpeed()
     fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long = 0L)
     fun stopIfDraft(draftId: String)
     fun pause()

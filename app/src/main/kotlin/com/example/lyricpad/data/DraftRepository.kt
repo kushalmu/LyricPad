@@ -1,6 +1,7 @@
 package com.example.lyricpad.data
 
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.data.model.AudioTake
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
 import com.example.lyricpad.data.model.SyncState
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DraftRepository(
@@ -55,12 +57,14 @@ class DraftRepository(
     suspend fun saveTextDraft(
         draft: Draft,
         title: String,
-        lyrics: String
+        lyrics: String,
+        bpm: Int = draft.bpm
     ): Draft = withContext(ioDispatcher) {
         val now = clock()
         val updated = draft.copy(
             title = title,
             lyrics = lyrics,
+            bpm = bpm.coerceIn(40, 240),
             updatedAt = now,
             syncState = SyncState.DIRTY
         )
@@ -73,37 +77,106 @@ class DraftRepository(
         updated
     }
 
-    suspend fun attachAudio(
+    suspend fun addAudioTake(
         draft: Draft,
         audioFileName: String,
         durationMs: Long,
         waveformSamples: List<Int>
     ): Draft = withContext(ioDispatcher) {
-        val previousAudio = draft.audioFileName
         val now = clock()
-        val updated = draft.copy(
-            audioFileName = audioFileName,
-            audioDurationMs = durationMs.coerceAtLeast(0L),
+        val newTake = AudioTake(
+            id = UUID.randomUUID().toString(),
+            fileName = audioFileName,
+            durationMs = durationMs.coerceAtLeast(0L),
             waveformSamples = waveformSamples,
+            createdAt = now
+        )
+        val updatedTakes = (draft.effectiveTakes + newTake).takeLast(10)
+        val removedTakes = (draft.effectiveTakes + newTake).dropLast(10)
+
+        val updated = draft.copy(
+            audioFileName = newTake.fileName,
+            audioDurationMs = newTake.durationMs,
+            waveformSamples = newTake.waveformSamples,
+            takes = updatedTakes,
+            activeTakeId = newTake.id,
             updatedAt = now,
             syncState = SyncState.DIRTY
         )
         store.upsertDraft(updated)
-        if (!previousAudio.isNullOrBlank() && previousAudio != audioFileName) {
-            audioFileStore?.deleteAudioFile(previousAudio)
+        removedTakes.forEach { old -> audioFileStore?.deleteAudioFile(old.fileName) }
+        notifyChanged()
+        updated
+    }
+
+    suspend fun replaceActiveTake(
+        draft: Draft,
+        audioFileName: String,
+        durationMs: Long,
+        waveformSamples: List<Int>
+    ): Draft = withContext(ioDispatcher) {
+        val now = clock()
+        val currentActive = draft.activeTake
+        val existingTakes = draft.effectiveTakes
+        val replacement = AudioTake(
+            id = currentActive?.id ?: UUID.randomUUID().toString(),
+            fileName = audioFileName,
+            durationMs = durationMs.coerceAtLeast(0L),
+            waveformSamples = waveformSamples,
+            createdAt = now
+        )
+        val updatedTakes = if (currentActive == null || existingTakes.isEmpty()) {
+            listOf(replacement)
+        } else {
+            existingTakes.map { if (it.id == currentActive.id) replacement else it }
+        }
+
+        val updated = draft.copy(
+            audioFileName = replacement.fileName,
+            audioDurationMs = replacement.durationMs,
+            waveformSamples = replacement.waveformSamples,
+            takes = updatedTakes,
+            activeTakeId = replacement.id,
+            updatedAt = now,
+            syncState = SyncState.DIRTY
+        )
+        store.upsertDraft(updated)
+        if (currentActive != null && currentActive.fileName != audioFileName) {
+            audioFileStore?.deleteAudioFile(currentActive.fileName)
         }
         notifyChanged()
         updated
     }
 
-    suspend fun clearAudio(draft: Draft): Draft = withContext(ioDispatcher) {
-        val previousAudio = draft.audioFileName
-        val now = clock()
+    suspend fun selectActiveTake(draft: Draft, takeId: String): Draft = withContext(ioDispatcher) {
+        val selected = draft.effectiveTakes.firstOrNull { it.id == takeId } ?: return@withContext draft
         val updated = draft.copy(
-            audioFileName = null,
-            audioDurationMs = 0L,
-            waveformSamples = emptyList(),
-            updatedAt = now,
+            audioFileName = selected.fileName,
+            audioDurationMs = selected.durationMs,
+            waveformSamples = selected.waveformSamples,
+            takes = draft.effectiveTakes,
+            activeTakeId = selected.id,
+            updatedAt = clock(),
+            syncState = SyncState.DIRTY
+        )
+        store.upsertDraft(updated)
+        notifyChanged()
+        updated
+    }
+
+    suspend fun deleteAudioTake(draft: Draft, takeId: String): Draft = withContext(ioDispatcher) {
+        val currentTakes = draft.effectiveTakes
+        val target = currentTakes.firstOrNull { it.id == takeId } ?: return@withContext draft
+        val remaining = currentTakes.filterNot { it.id == takeId }
+        val nextActive = remaining.lastOrNull()
+
+        val updated = draft.copy(
+            audioFileName = nextActive?.fileName,
+            audioDurationMs = nextActive?.durationMs ?: 0L,
+            waveformSamples = nextActive?.waveformSamples.orEmpty(),
+            takes = remaining,
+            activeTakeId = nextActive?.id,
+            updatedAt = clock(),
             syncState = SyncState.DIRTY
         )
         if (updated.isMeaningfullyEmpty()) {
@@ -111,7 +184,7 @@ class DraftRepository(
         } else {
             store.upsertDraft(updated)
         }
-        audioFileStore?.deleteAudioFile(previousAudio)
+        audioFileStore?.deleteAudioFile(target.fileName)
         notifyChanged()
         updated
     }
@@ -131,7 +204,9 @@ class DraftRepository(
     suspend fun deleteDraft(id: String) = withContext(ioDispatcher) {
         val existing = store.getDraftById(id)
         store.deleteDraftPermanently(id)
-        audioFileStore?.deleteAudioFile(existing?.audioFileName)
+        existing?.effectiveTakes?.forEach { take ->
+            audioFileStore?.deleteAudioFile(take.fileName)
+        }
         notifyChanged()
     }
 
