@@ -1,0 +1,41 @@
+package com.example.lyricpad
+
+import android.app.Application
+import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.audio.VoiceMemoPlayer
+import com.example.lyricpad.audio.VoiceMemoRecorder
+import com.example.lyricpad.data.DraftRepository
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper
+import com.example.lyricpad.data.local.SqliteDraftStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class AppContainer(application: Application) {
+    private val dbHelper = LyricPadDatabaseHelper(application)
+    private val draftStore = SqliteDraftStore(dbHelper)
+
+    val audioFileStore = AudioFileStore(application)
+    val draftRepository = DraftRepository(
+        store = draftStore,
+        audioFileStore = audioFileStore
+    )
+    val voiceMemoRecorder = VoiceMemoRecorder(application, audioFileStore)
+    val voiceMemoPlayer = VoiceMemoPlayer(application, audioFileStore)
+}
+
+class LyricPadApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        appScope.launch {
+            container.draftRepository.cleanupOrphanedAudioFiles()
+        }
+    }
+}

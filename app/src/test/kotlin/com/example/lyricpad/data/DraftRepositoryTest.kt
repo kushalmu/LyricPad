@@ -1,0 +1,108 @@
+package com.example.lyricpad.data
+
+import com.example.lyricpad.data.model.Draft
+import com.example.lyricpad.data.model.DraftFilter
+import com.example.lyricpad.data.model.decodeWaveform
+import com.example.lyricpad.data.model.encodeWaveform
+import com.example.lyricpad.data.model.formatClockDurationMs
+import com.example.lyricpad.data.model.formatDurationMs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Locale
+
+class DraftRepositoryTest {
+
+    @Test
+    fun displayTitle_fallsBackFromTitleToFirstLyricLineToDate() {
+        val withTitle = Draft(title = "  Chorus Hook  ", lyrics = "First line")
+        assertEquals("Chorus Hook", withTitle.displayTitle(Locale.US))
+
+        val noTitleWithLyrics = Draft(title = "   ", lyrics = "\nचाँदनी रात में\nSecond line")
+        assertEquals("चाँदनी रात में", noTitleWithLyrics.displayTitle(Locale.US))
+
+        val blank = Draft(title = "", lyrics = "", createdAt = 1_700_000_000_000L)
+        assertTrue(blank.displayTitle(Locale.US).isNotBlank())
+    }
+
+    @Test
+    fun waveformAndDurationFormatting_roundTripCleanly() {
+        val encoded = encodeWaveform(listOf(10, 55, 120, -4, 88))
+        assertEquals("10,55,100,0,88", encoded)
+        assertEquals(listOf(10, 55, 100, 0, 88), decodeWaveform(encoded))
+        assertEquals("1:05", formatDurationMs(65_000L))
+        assertEquals("01:05", formatClockDurationMs(65_000L))
+    }
+
+    @Test
+    fun searchAndFilters_matchBothTitlesAndMultilingualLyrics() = runTest {
+        val store = InMemoryDraftStore()
+        var now = 1_000L
+        val repo = DraftRepository(store = store, ioDispatcher = Dispatchers.Unconfined, clock = { ++now })
+
+        val d1 = Draft(id = "d1", title = "Acoustic Intro", lyrics = "Rain on the glass", updatedAt = 100L)
+        val d2 = Draft(
+            id = "d2",
+            title = "Rahein",
+            lyrics = "चाँदनी भी ठहर गई है आज\nKhamosh galiyon mein",
+            audioFileName = "take_2.m4a",
+            audioDurationMs = 18_000L,
+            isPinned = true,
+            updatedAt = 200L
+        )
+        store.upsertDraft(d1)
+        store.upsertDraft(d2)
+
+        assertEquals(listOf("d2", "d1"), repo.observeDrafts("", DraftFilter.ALL).first().map { it.id })
+        assertEquals(listOf("d2"), repo.observeDrafts("चाँदनी", DraftFilter.ALL).first().map { it.id })
+        assertEquals(listOf("d1"), repo.observeDrafts("Acoustic", DraftFilter.ALL).first().map { it.id })
+        assertEquals(listOf("d2"), repo.observeDrafts("", DraftFilter.WITH_AUDIO).first().map { it.id })
+        assertEquals(listOf("d2"), repo.observeDrafts("", DraftFilter.PINNED).first().map { it.id })
+    }
+
+    @Test
+    fun saveTextDraft_deletesMeaningfullyEmptyDraft() = runTest {
+        val store = InMemoryDraftStore()
+        val repo = DraftRepository(store = store, ioDispatcher = Dispatchers.Unconfined)
+        val draft = Draft(id = "empty-1", title = "Temp", lyrics = "Line")
+        repo.saveTextDraft(draft, "Temp", "Line")
+        assertFalse(repo.getDraft("empty-1") == null)
+
+        repo.saveTextDraft(draft, "   ", "\n  ")
+        assertNull(repo.getDraft("empty-1"))
+    }
+}
+
+class InMemoryDraftStore : DraftStore {
+    private val map = linkedMapOf<String, Draft>()
+
+    override fun getAllActiveDrafts(): List<Draft> =
+        map.values
+            .filter { !it.isDeleted }
+            .sortedWith(compareByDescending<Draft> { it.isPinned }.thenByDescending { it.updatedAt })
+
+    override fun searchActiveDrafts(query: String): List<Draft> {
+        val q = query.trim().lowercase()
+        return getAllActiveDrafts().filter {
+            it.title.lowercase().contains(q) || it.lyrics.lowercase().contains(q)
+        }
+    }
+
+    override fun getDraftById(id: String): Draft? = map[id]?.takeIf { !it.isDeleted }
+
+    override fun upsertDraft(draft: Draft) {
+        map[draft.id] = draft
+    }
+
+    override fun deleteDraftPermanently(id: String) {
+        map.remove(id)
+    }
+
+    override fun getAllReferencedAudioFiles(): Set<String> =
+        map.values.mapNotNull { it.audioFileName }.toSet()
+}

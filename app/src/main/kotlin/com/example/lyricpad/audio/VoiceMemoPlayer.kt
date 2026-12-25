@@ -1,0 +1,257 @@
+package com.example.lyricpad.audio
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class PlaybackState(
+    val activeDraftId: String? = null,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val isLooping: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val progress: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+class VoiceMemoPlayer(
+    context: Context,
+    private val audioFileStore: AudioFileStore
+) : AudioPlayerController {
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _state = MutableStateFlow(PlaybackState())
+    override val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var loadedFileName: String? = null
+    private var progressJob: Job? = null
+    private var focusRequest: AudioFocusRequest? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pause()
+        }
+    }
+
+    override fun togglePlayPause(draftId: String, audioFileName: String, fallbackDurationMs: Long) {
+        val current = _state.value
+        if (current.activeDraftId == draftId && loadedFileName == audioFileName && mediaPlayer != null) {
+            if (current.isPlaying) {
+                pause()
+            } else {
+                resume()
+            }
+            return
+        }
+
+        val file = audioFileStore.getAudioFile(audioFileName)
+        if (!file.exists()) {
+            _state.value = PlaybackState(
+                isLooping = current.isLooping,
+                errorMessage = "Audio file not found on device"
+            )
+            return
+        }
+
+        startPlayingFile(draftId, audioFileName, file, fallbackDurationMs)
+    }
+
+    override fun toggleLoop() {
+        val nextLooping = !_state.value.isLooping
+        mediaPlayer?.isLooping = nextLooping
+        _state.value = _state.value.copy(isLooping = nextLooping)
+    }
+
+    override fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val player = mediaPlayer
+        if (player != null && _state.value.activeDraftId == draftId && loadedFileName == audioFileName) {
+            val total = player.duration.toLong().takeIf { it > 0L } ?: fallbackDurationMs
+            val targetMs = (total * clamped).toInt().coerceAtLeast(0)
+            runCatching { player.seekTo(targetMs) }
+            _state.value = _state.value.copy(positionMs = targetMs.toLong(), durationMs = total)
+        } else {
+            val file = audioFileStore.getAudioFile(audioFileName)
+            if (file.exists()) {
+                startPlayingFile(draftId, audioFileName, file, fallbackDurationMs, initialFraction = clamped, autoStart = false)
+            }
+        }
+    }
+
+    override fun stopIfDraft(draftId: String) {
+        if (_state.value.activeDraftId == draftId) {
+            stop()
+        }
+    }
+
+    override fun pause() {
+        val player = mediaPlayer ?: return
+        if (player.isPlaying) {
+            runCatching { player.pause() }
+        }
+        progressJob?.cancel()
+        _state.value = _state.value.copy(
+            isPlaying = false,
+            positionMs = runCatching { player.currentPosition.toLong() }.getOrDefault(_state.value.positionMs)
+        )
+    }
+
+    override fun stop() {
+        progressJob?.cancel()
+        progressJob = null
+        releasePlayer()
+        abandonAudioFocus()
+        loadedFileName = null
+        _state.value = PlaybackState(isLooping = _state.value.isLooping)
+    }
+
+    override fun clearError() {
+        if (_state.value.errorMessage != null) {
+            _state.value = _state.value.copy(errorMessage = null)
+        }
+    }
+
+    private fun resume() {
+        val player = mediaPlayer ?: return
+        requestAudioFocus()
+        runCatching { player.start() }
+        _state.value = _state.value.copy(isPlaying = true, errorMessage = null)
+        startProgressTicker()
+    }
+
+    private fun startPlayingFile(
+        draftId: String,
+        audioFileName: String,
+        file: File,
+        fallbackDurationMs: Long,
+        initialFraction: Float = 0f,
+        autoStart: Boolean = true
+    ) {
+        progressJob?.cancel()
+        releasePlayer()
+
+        val keepLooping = _state.value.isLooping
+        val player = MediaPlayer()
+        try {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            player.setDataSource(file.absolutePath)
+            player.isLooping = keepLooping
+            player.prepare()
+
+            val totalMs = player.duration.toLong().takeIf { it > 0L } ?: fallbackDurationMs
+            val startPosMs = (totalMs * initialFraction).toInt().coerceAtLeast(0)
+            if (startPosMs > 0) {
+                player.seekTo(startPosMs)
+            }
+
+            player.setOnCompletionListener {
+                if (!player.isLooping) {
+                    progressJob?.cancel()
+                    runCatching { player.seekTo(0) }
+                    abandonAudioFocus()
+                    _state.value = _state.value.copy(
+                        isPlaying = false,
+                        positionMs = 0L
+                    )
+                }
+            }
+
+            mediaPlayer = player
+            loadedFileName = audioFileName
+
+            if (autoStart) {
+                requestAudioFocus()
+                player.start()
+                _state.value = PlaybackState(
+                    activeDraftId = draftId,
+                    isPlaying = true,
+                    positionMs = startPosMs.toLong(),
+                    durationMs = totalMs,
+                    isLooping = keepLooping
+                )
+                startProgressTicker()
+            } else {
+                _state.value = PlaybackState(
+                    activeDraftId = draftId,
+                    isPlaying = false,
+                    positionMs = startPosMs.toLong(),
+                    durationMs = totalMs,
+                    isLooping = keepLooping
+                )
+            }
+        } catch (e: Exception) {
+            runCatching { player.release() }
+            mediaPlayer = null
+            loadedFileName = null
+            _state.value = PlaybackState(
+                isLooping = keepLooping,
+                errorMessage = e.localizedMessage ?: "Unable to play audio clip"
+            )
+        }
+    }
+
+    private fun startProgressTicker() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive) {
+                val player = mediaPlayer ?: break
+                val playing = runCatching { player.isPlaying }.getOrDefault(false)
+                val pos = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
+                val dur = runCatching { player.duration.toLong() }.getOrDefault(_state.value.durationMs)
+                _state.value = _state.value.copy(
+                    isPlaying = playing,
+                    positionMs = pos,
+                    durationMs = dur.coerceAtLeast(_state.value.durationMs)
+                )
+                if (!playing) break
+                delay(50L)
+            }
+        }
+    }
+
+    private fun releasePlayer() {
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+    }
+
+    private fun requestAudioFocus() {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(focusChangeListener)
+            .build()
+        focusRequest = request
+        audioManager.requestAudioFocus(request)
+    }
+
+    private fun abandonAudioFocus() {
+        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest = null
+    }
+}
