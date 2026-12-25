@@ -1,7 +1,9 @@
 package com.example.lyricpad.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -14,6 +16,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -43,11 +46,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -74,7 +79,7 @@ import java.util.Locale
 
 fun Modifier.bounceClick(
     enabled: Boolean = true,
-    scaleDown: Float = 0.94f,
+    scaleDown: Float = 0.93f,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
@@ -102,6 +107,68 @@ fun Modifier.bounceClick(
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
         }
+}
+
+@Composable
+fun MicroToastPill(
+    message: String?,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = !message.isNullOrBlank(),
+        enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = 420f)) { -it } + fadeIn(),
+        exit = slideOutVertically(tween(200)) { -it } + fadeOut(),
+        modifier = modifier
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Obsidian,
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(AmberDot)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = message.orEmpty(),
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                    color = CardWhite
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CelebrationRipple(
+    triggerKey: Int,
+    modifier: Modifier = Modifier
+) {
+    if (triggerKey <= 0) return
+    val progress = remember(triggerKey) { Animatable(0f) }
+    LaunchedEffect(triggerKey) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, animationSpec = tween(550, easing = FastOutSlowInEasing))
+    }
+
+    if (progress.value < 0.99f) {
+        val scale = 0.8f + (progress.value * 1.6f)
+        val alpha = (1f - progress.value).coerceIn(0f, 1f)
+        Box(
+            modifier = modifier
+                .size(56.dp)
+                .scale(scale)
+                .alpha(alpha)
+                .border(2.dp, Obsidian, CircleShape)
+        )
+    }
 }
 
 @Composable
@@ -140,7 +207,7 @@ fun OverlappingSquircleStack(
                     .clip(RoundedCornerShape(11.dp))
                     .background(bg)
                     .border(2.dp, PaperCanvas, RoundedCornerShape(11.dp))
-                    .bounceClick(scaleDown = 0.9f) { onDraftClick(draft.id) }
+                    .bounceClick(scaleDown = 0.88f) { onDraftClick(draft.id) }
             ) {
                 Text(
                     text = initials,
@@ -186,7 +253,7 @@ fun SlidingPillToggle(
         val thumbOffset by animateDpAsState(
             targetValue = if (isRightSelected) halfWidth else 0.dp,
             animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
+                dampingRatio = Spring.DampingRatioLowBouncy,
                 stiffness = Spring.StiffnessMedium
             ),
             label = "pillOffset"
@@ -268,7 +335,7 @@ fun FloatingThreeCircleDock(
                 label = "dockTint$index"
             )
             val scale by animateFloatAsState(
-                targetValue = if (selected) 1.06f else 1f,
+                targetValue = if (selected) 1.07f else 1f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
                     stiffness = Spring.StiffnessMedium
@@ -280,19 +347,28 @@ fun FloatingThreeCircleDock(
                 shape = CircleShape,
                 color = bgColor,
                 border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
-                shadowElevation = if (selected) 6.dp else 2.dp,
+                shadowElevation = if (selected) 7.dp else 2.dp,
                 modifier = Modifier
                     .size(50.dp)
                     .scale(scale)
-                    .bounceClick(scaleDown = 0.88f) { onSelect(index) }
+                    .bounceClick(scaleDown = 0.87f) { onSelect(index) }
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = dest.icon,
-                        contentDescription = dest.contentDescription,
-                        tint = iconColor,
-                        modifier = Modifier.size(21.dp)
-                    )
+                    AnimatedContent(
+                        targetState = dest.icon,
+                        transitionSpec = {
+                            (scaleIn(spring(stiffness = 500f)) + fadeIn())
+                                .togetherWith(fadeOut(tween(120)))
+                        },
+                        label = "dockIcon$index"
+                    ) { icon ->
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = dest.contentDescription,
+                            tint = iconColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
             }
         }
@@ -353,6 +429,29 @@ fun RollingSecondsDrum(
 }
 
 @Composable
+fun AnimatedNumberText(
+    number: Int,
+    suffix: String = "",
+    style: androidx.compose.ui.text.TextStyle,
+    color: Color
+) {
+    AnimatedContent(
+        targetState = number,
+        transitionSpec = {
+            (slideInVertically(tween(180)) { -it / 2 } + fadeIn())
+                .togetherWith(slideOutVertically(tween(180)) { it / 2 } + fadeOut())
+        },
+        label = "animNum"
+    ) { value ->
+        Text(
+            text = "$value$suffix",
+            style = style,
+            color = color
+        )
+    }
+}
+
+@Composable
 fun AnimatedEqualizerBars(
     isActive: Boolean,
     color: Color,
@@ -404,14 +503,14 @@ fun PulseRecordOrb(
     val infinite = rememberInfiniteTransition(label = "recPulse")
     val ringScale by infinite.animateFloat(
         initialValue = 1f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Restart),
+        targetValue = 1.55f,
+        animationSpec = infiniteRepeatable(tween(820), RepeatMode.Restart),
         label = "ringScale"
     )
     val ringAlpha by infinite.animateFloat(
-        initialValue = 0.45f,
+        initialValue = 0.5f,
         targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(820), RepeatMode.Restart),
         label = "ringAlpha"
     )
 

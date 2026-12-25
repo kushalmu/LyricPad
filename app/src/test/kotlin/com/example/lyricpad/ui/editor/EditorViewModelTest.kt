@@ -149,6 +149,52 @@ class EditorViewModelTest {
         assertNull(updated?.effectiveAudioFileName)
         collectJob.cancel()
     }
+
+    @Test
+    fun undoRedoChordsKeyCapoAndRhymes_updateStateAndPersist() = runTest(testDispatcher) {
+        val store = InMemoryDraftStore()
+        val repo = DraftRepository(store = store, ioDispatcher = testDispatcher)
+        val vm = EditorViewModel(
+            draftId = "draft-4",
+            repository = repo,
+            recorder = FakeRecorderController(),
+            player = FakePlayerController(),
+            autosaveDebounceMs = 500L
+        )
+        val collectJob = launch { vm.uiState.collect() }
+        advanceUntilIdle()
+
+        vm.onLyricsChange("First line in the rain")
+        vm.onInsertChordTag("Am")
+        vm.onInsertSectionTag("Chorus")
+        vm.onSongKeyChange("Em")
+        vm.onAdjustCapo(2)
+        vm.onToggleRhymes()
+        vm.onToggleSyllables()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.canUndo)
+        assertTrue(vm.uiState.value.lyrics.contains("[Chorus]"))
+        assertTrue(vm.uiState.value.lyrics.contains("[Am]"))
+        assertEquals("Em", vm.uiState.value.songKey)
+        assertEquals(2, vm.uiState.value.capo)
+
+        vm.onUndo()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.lyrics.contains("[Chorus]"))
+        assertTrue(vm.uiState.value.canRedo)
+
+        vm.onRedo()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.lyrics.contains("[Chorus]"))
+
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+        val persisted = store.getDraftById("draft-4")
+        assertEquals("Em", persisted?.songKey)
+        assertEquals(2, persisted?.capo)
+        collectJob.cancel()
+    }
 }
 
 private class FakeRecorderController : AudioRecorderController {

@@ -58,13 +58,17 @@ class DraftRepository(
         draft: Draft,
         title: String,
         lyrics: String,
-        bpm: Int = draft.bpm
+        bpm: Int = draft.bpm,
+        songKey: String = draft.songKey,
+        capo: Int = draft.capo
     ): Draft = withContext(ioDispatcher) {
         val now = clock()
         val updated = draft.copy(
             title = title,
             lyrics = lyrics,
             bpm = bpm.coerceIn(40, 240),
+            songKey = songKey.ifBlank { "Am" },
+            capo = capo.coerceIn(0, 12),
             updatedAt = now,
             syncState = SyncState.DIRTY
         )

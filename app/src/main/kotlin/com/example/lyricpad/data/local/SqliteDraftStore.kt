@@ -7,11 +7,13 @@ import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ACTI
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_DURATION_MS
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_FILE_NAME
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BPM
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CAPO
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CREATED_AT
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ID
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_DELETED
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_PINNED
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_LYRICS
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SONG_KEY
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SYNC_STATE
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TAKES_JSON
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TITLE
@@ -56,11 +58,12 @@ class SqliteDraftStore(
               AND (
                   $COL_TITLE LIKE ? ESCAPE '\'
                   OR $COL_LYRICS LIKE ? ESCAPE '\'
+                  OR $COL_SONG_KEY LIKE ? ESCAPE '\'
               )
             ORDER BY $COL_IS_PINNED DESC, $COL_UPDATED_AT DESC
         """.trimIndent()
 
-        return db.rawQuery(sql, arrayOf(likePattern, likePattern)).use(::readAllDrafts)
+        return db.rawQuery(sql, arrayOf(likePattern, likePattern, likePattern)).use(::readAllDrafts)
     }
 
     override fun getDraftById(id: String): Draft? {
@@ -102,6 +105,8 @@ class SqliteDraftStore(
                 putNull(COL_ACTIVE_TAKE_ID)
             }
             put(COL_BPM, draft.bpm)
+            put(COL_SONG_KEY, draft.songKey)
+            put(COL_CAPO, draft.capo)
             put(COL_IS_PINNED, if (draft.isPinned) 1 else 0)
             put(COL_CREATED_AT, draft.createdAt)
             put(COL_UPDATED_AT, draft.updatedAt)
@@ -152,6 +157,8 @@ class SqliteDraftStore(
         val takes = decodeTakesJson(cursor.getString(cursor.getColumnIndexOrThrow(COL_TAKES_JSON)))
         val activeTakeId = cursor.getString(cursor.getColumnIndexOrThrow(COL_ACTIVE_TAKE_ID))
         val bpm = cursor.getInt(cursor.getColumnIndexOrThrow(COL_BPM)).coerceIn(40, 240)
+        val songKey = cursor.getString(cursor.getColumnIndexOrThrow(COL_SONG_KEY)).orEmpty().ifBlank { "Am" }
+        val capo = cursor.getInt(cursor.getColumnIndexOrThrow(COL_CAPO)).coerceIn(0, 12)
 
         return Draft(
             id = cursor.getString(cursor.getColumnIndexOrThrow(COL_ID)),
@@ -163,6 +170,8 @@ class SqliteDraftStore(
             takes = takes,
             activeTakeId = activeTakeId,
             bpm = bpm,
+            songKey = songKey,
+            capo = capo,
             isPinned = cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_PINNED)) == 1,
             createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_CREATED_AT)),
             updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_UPDATED_AT)),
@@ -188,6 +197,8 @@ class SqliteDraftStore(
             COL_TAKES_JSON,
             COL_ACTIVE_TAKE_ID,
             COL_BPM,
+            COL_SONG_KEY,
+            COL_CAPO,
             COL_IS_PINNED,
             COL_CREATED_AT,
             COL_UPDATED_AT,

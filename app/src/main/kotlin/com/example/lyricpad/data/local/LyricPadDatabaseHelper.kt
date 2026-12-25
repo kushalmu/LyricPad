@@ -1,11 +1,9 @@
 package com.example.lyricpad.data.local
 
-import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.lyricpad.data.model.SyncState
-import java.util.UUID
 
 class LyricPadDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
@@ -23,6 +21,8 @@ class LyricPadDatabaseHelper(context: Context) :
                 $COL_TAKES_JSON TEXT NOT NULL DEFAULT '',
                 $COL_ACTIVE_TAKE_ID TEXT,
                 $COL_BPM INTEGER NOT NULL DEFAULT 96,
+                $COL_SONG_KEY TEXT NOT NULL DEFAULT 'Am',
+                $COL_CAPO INTEGER NOT NULL DEFAULT 0,
                 $COL_IS_PINNED INTEGER NOT NULL DEFAULT 0,
                 $COL_CREATED_AT INTEGER NOT NULL,
                 $COL_UPDATED_AT INTEGER NOT NULL,
@@ -35,13 +35,10 @@ class LyricPadDatabaseHelper(context: Context) :
         db.execSQL(
             "CREATE INDEX idx_drafts_pinned_updated ON $TABLE_DRAFTS ($COL_IS_DELETED, $COL_IS_PINNED DESC, $COL_UPDATED_AT DESC)"
         )
-
-        seedStarterDrafts(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
-            // Remove v1 external-content FTS4 triggers/table that caused SQLiteException on updates.
             runCatching { db.execSQL("DROP TRIGGER IF EXISTS drafts_ai") }
             runCatching { db.execSQL("DROP TRIGGER IF EXISTS drafts_ad") }
             runCatching { db.execSQL("DROP TRIGGER IF EXISTS drafts_au") }
@@ -56,59 +53,27 @@ class LyricPadDatabaseHelper(context: Context) :
                 db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_BPM INTEGER NOT NULL DEFAULT 96")
             }
         }
-    }
-
-    private fun seedStarterDrafts(db: SQLiteDatabase) {
-        val now = System.currentTimeMillis()
-        val starters = listOf(
-            StarterSeed(
-                title = "Rahein (राहें) · Demo",
-                lyrics = "[Verse 1]\nKhamosh galiyon mein\nचाँदनी भी ठहर गई है आज\n\n[Hook]\nHold the chorus on F#m — hum softly before the drop.",
-                bpm = 92,
-                isPinned = true,
-                offsetMs = 0L
-            ),
-            StarterSeed(
-                title = "2AM Roofline",
-                lyrics = "[Verse]\nStreetlights hum in 4/4 time\nCoffee's cold, the hook feels right\n\nTap Record below while reading these lines to keep melody and words together.",
-                bpm = 108,
-                isPinned = false,
-                offsetMs = 3_600_000L
-            )
-        )
-
-        starters.forEach { seed ->
-            val values = ContentValues().apply {
-                put(COL_ID, UUID.randomUUID().toString())
-                put(COL_TITLE, seed.title)
-                put(COL_LYRICS, seed.lyrics)
-                putNull(COL_AUDIO_FILE_NAME)
-                put(COL_AUDIO_DURATION_MS, 0L)
-                put(COL_WAVEFORM, "")
-                put(COL_TAKES_JSON, "")
-                putNull(COL_ACTIVE_TAKE_ID)
-                put(COL_BPM, seed.bpm)
-                put(COL_IS_PINNED, if (seed.isPinned) 1 else 0)
-                put(COL_CREATED_AT, now - seed.offsetMs)
-                put(COL_UPDATED_AT, now - seed.offsetMs)
-                put(COL_IS_DELETED, 0)
-                put(COL_SYNC_STATE, SyncState.LOCAL_ONLY.name)
+        if (oldVersion < 3) {
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_SONG_KEY TEXT NOT NULL DEFAULT 'Am'")
             }
-            db.insert(TABLE_DRAFTS, null, values)
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_CAPO INTEGER NOT NULL DEFAULT 0")
+            }
+            // Remove untouched v1/v2 demo seed drafts if present so home stays clean
+            runCatching {
+                db.delete(
+                    TABLE_DRAFTS,
+                    "$COL_TITLE IN (?, ?) AND $COL_AUDIO_FILE_NAME IS NULL",
+                    arrayOf("Rahein (राहें) · Demo", "2AM Roofline")
+                )
+            }
         }
     }
 
-    private data class StarterSeed(
-        val title: String,
-        val lyrics: String,
-        val bpm: Int,
-        val isPinned: Boolean,
-        val offsetMs: Long
-    )
-
     companion object {
         const val DATABASE_NAME = "lyricpad.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         const val TABLE_DRAFTS = "drafts"
 
@@ -121,6 +86,8 @@ class LyricPadDatabaseHelper(context: Context) :
         const val COL_TAKES_JSON = "takes_json"
         const val COL_ACTIVE_TAKE_ID = "active_take_id"
         const val COL_BPM = "bpm"
+        const val COL_SONG_KEY = "song_key"
+        const val COL_CAPO = "capo"
         const val COL_IS_PINNED = "is_pinned"
         const val COL_CREATED_AT = "created_at"
         const val COL_UPDATED_AT = "updated_at"

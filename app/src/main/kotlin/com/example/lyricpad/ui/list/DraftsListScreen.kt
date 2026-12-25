@@ -3,7 +3,11 @@ package com.example.lyricpad.ui.list
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -33,6 +37,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -47,34 +54,47 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.lyricpad.audio.SoundEffectsEngine
+import com.example.lyricpad.audio.UiSound
+import com.example.lyricpad.data.PreferencesStore
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
 import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.ui.components.AnimatedEqualizerBars
+import com.example.lyricpad.ui.components.AnimatedNumberText
 import com.example.lyricpad.ui.components.DockDestination
 import com.example.lyricpad.ui.components.FloatingThreeCircleDock
+import com.example.lyricpad.ui.components.MicroToastPill
 import com.example.lyricpad.ui.components.OverlappingSquircleStack
 import com.example.lyricpad.ui.components.bounceClick
 import com.example.lyricpad.ui.theme.AmberDot
@@ -89,29 +109,63 @@ import com.example.lyricpad.ui.theme.PaperCanvas
 import com.example.lyricpad.ui.theme.RecordingCoral
 import com.example.lyricpad.ui.theme.SoftSurface
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun DraftsListScreen(
     viewModel: DraftsListViewModel,
+    preferencesStore: PreferencesStore,
+    soundEffects: SoundEffectsEngine,
     onOpenDraft: (String) -> Unit,
     onCreateNewDraft: () -> Unit,
+    onOpenTutorial: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs by preferencesStore.state.collectAsStateWithLifecycle()
 
     DraftsListContent(
         uiState = uiState,
+        soundEnabled = prefs.soundEffectsEnabled,
+        onToggleSound = {
+            preferencesStore.toggleSoundEffects()
+            soundEffects.play(UiSound.POP)
+        },
+        onOpenTutorial = {
+            soundEffects.play(UiSound.TAP)
+            onOpenTutorial()
+        },
         onSearchQueryChange = viewModel::onSearchQueryChange,
-        onFilterChange = viewModel::onFilterChange,
-        onOpenDraft = onOpenDraft,
-        onCreateNewDraft = onCreateNewDraft,
-        onTogglePlayPreview = viewModel::onTogglePlayPreview,
-        onTogglePin = viewModel::onTogglePin,
-        onDuplicateDraft = viewModel::onDuplicateDraft,
-        onDeleteDraft = viewModel::onDeleteDraft,
+        onFilterChange = {
+            soundEffects.play(UiSound.TAP)
+            viewModel.onFilterChange(it)
+        },
+        onOpenDraft = {
+            soundEffects.play(UiSound.TAP)
+            onOpenDraft(it)
+        },
+        onCreateNewDraft = {
+            soundEffects.play(UiSound.POP)
+            onCreateNewDraft()
+        },
+        onTogglePlayPreview = {
+            soundEffects.play(UiSound.TAP)
+            viewModel.onTogglePlayPreview(it)
+        },
+        onTogglePin = {
+            soundEffects.play(UiSound.SWIPE_SNAP)
+            viewModel.onTogglePin(it)
+        },
+        onDuplicateDraft = {
+            soundEffects.play(UiSound.POP)
+            viewModel.onDuplicateDraft(it)
+        },
+        onDeleteDraft = {
+            soundEffects.play(UiSound.SWIPE_SNAP)
+            viewModel.onDeleteDraft(it)
+        },
+        soundEffects = soundEffects,
         modifier = modifier
     )
 }
@@ -119,6 +173,9 @@ fun DraftsListScreen(
 @Composable
 internal fun DraftsListContent(
     uiState: DraftsListUiState,
+    soundEnabled: Boolean,
+    onToggleSound: () -> Unit,
+    onOpenTutorial: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (DraftFilter) -> Unit,
     onOpenDraft: (String) -> Unit,
@@ -127,10 +184,21 @@ internal fun DraftsListContent(
     onTogglePin: (Draft) -> Unit,
     onDuplicateDraft: (Draft) -> Unit,
     onDeleteDraft: (Draft) -> Unit,
+    soundEffects: SoundEffectsEngine? = null,
     modifier: Modifier = Modifier
 ) {
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteDraft by remember { mutableStateOf<Draft?>(null) }
+    var toastText by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    val showToast: (String) -> Unit = { msg ->
+        scope.launch {
+            toastText = msg
+            delay(1700L)
+            if (toastText == msg) toastText = null
+        }
+    }
 
     val selectedDockIndex = when {
         showSearchBar -> 0
@@ -151,7 +219,7 @@ internal fun DraftsListContent(
         ) {
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Top row: Overlapping squircle thumbnails + circular '+' button (World Time reference)
+            // Top row: Overlapping squircle pins on left + Sound / Tutorial / '+' circles on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -166,42 +234,82 @@ internal fun DraftsListContent(
                     } else {
                         Text(
                             text = "OFFLINE STUDIO",
-                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
                             color = InkTertiary
                         )
                     }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .bounceClick { onCreateNewDraft() }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "New draft",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = CardWhite,
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .bounceClick(onClick = onToggleSound)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                                contentDescription = if (soundEnabled) "Mute UI sounds" else "Enable UI sounds",
+                                tint = if (soundEnabled) InkPrimary else InkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = CardWhite,
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .bounceClick(onClick = onOpenTutorial)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                contentDescription = "Replay tutorial",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = Obsidian,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .bounceClick { onCreateNewDraft() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "New draft",
+                                tint = CardWhite,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Big clean geometric title + audio filter pill
+            // Big clean geometric title + animated count/audio filter pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Lyric Pad",
+                    text = "LyricsNoter",
                     style = MaterialTheme.typography.headlineLarge,
                     color = InkPrimary
                 )
@@ -230,20 +338,24 @@ internal fun DraftsListContent(
                                 .background(AmberDot)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) {
-                                "Audio Only"
-                            } else {
-                                "${uiState.totalCount} · ${uiState.withAudioCount} audio"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) CardWhite else InkSecondary
-                        )
+                        if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) {
+                            Text(
+                                text = "Audio Only",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CardWhite
+                            )
+                        } else {
+                            AnimatedNumberText(
+                                number = uiState.totalCount,
+                                suffix = " · ${uiState.withAudioCount} audio",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = InkSecondary
+                            )
+                        }
                     }
                 }
             }
 
-            // Smooth expandable search pill triggered by the Search circle dock
             AnimatedVisibility(
                 visible = showSearchBar || uiState.searchQuery.isNotEmpty(),
                 enter = expandVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeIn(),
@@ -273,6 +385,7 @@ internal fun DraftsListContent(
                         onFilterChange(DraftFilter.ALL)
                         showSearchBar = false
                     },
+                    onOpenTutorial = onOpenTutorial,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -293,17 +406,29 @@ internal fun DraftsListContent(
                             uiState.playbackState.activeDraftId == draft.id &&
                                 uiState.playbackState.isPlaying
 
-                        WorldTimeDraftRow(
+                        SwipeableWorldTimeDraftRow(
                             draft = draft,
                             isPlaying = isPlayingThisDraft,
                             onClick = { onOpenDraft(draft.id) },
                             onTogglePlay = { onTogglePlayPreview(draft) },
-                            onTogglePin = { onTogglePin(draft) },
-                            onDuplicate = { onDuplicateDraft(draft) },
-                            onDeleteClick = { pendingDeleteDraft = draft },
+                            onTogglePin = {
+                                onTogglePin(draft)
+                                showToast(if (draft.isPinned) "Unpinned" else "Pinned to top")
+                            },
+                            onDuplicate = {
+                                onDuplicateDraft(draft)
+                                showToast("Draft duplicated")
+                            },
+                            onDeleteClick = {
+                                soundEffects?.play(UiSound.TAP)
+                                pendingDeleteDraft = draft
+                            },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = tween(220),
-                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                placementSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
                             )
                         )
                     }
@@ -311,7 +436,14 @@ internal fun DraftsListContent(
             }
         }
 
-        // Exact 3-circle floating bottom dock from World Time reference
+        MicroToastPill(
+            message = toastText,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+        )
+
         FloatingThreeCircleDock(
             destinations = listOf(
                 DockDestination(Icons.Rounded.Search, "Search drafts"),
@@ -320,6 +452,7 @@ internal fun DraftsListContent(
             ),
             selectedIndex = selectedDockIndex,
             onSelect = { index ->
+                soundEffects?.play(UiSound.POP)
                 when (index) {
                     0 -> showSearchBar = !showSearchBar
                     1 -> {
@@ -367,6 +500,7 @@ internal fun DraftsListContent(
                     onClick = {
                         pendingDeleteDraft = null
                         onDeleteDraft(target)
+                        showToast("Draft deleted")
                     }
                 ) {
                     Text("Delete", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
@@ -377,6 +511,97 @@ internal fun DraftsListContent(
                     Text("Cancel", color = InkPrimary)
                 }
             }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableWorldTimeDraftRow(
+    draft: Draft,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDeleteClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val dismissState = rememberSwipeToDismissBoxState()
+
+    LaunchedEffect(dismissState.currentValue) {
+        when (dismissState.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onTogglePin()
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.EndToStart -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onDeleteClick()
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier,
+        backgroundContent = {
+            val isPinSwipe = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd
+            val isDeleteSwipe = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+            val bg by animateColorAsState(
+                targetValue = when {
+                    isPinSwipe -> Obsidian
+                    isDeleteSwipe -> RecordingCoral
+                    else -> PaperCanvas
+                },
+                label = "swipeBg"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(bg)
+                    .padding(horizontal = 20.dp)
+            ) {
+                if (isPinSwipe) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = CardWhite, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (draft.isPinned) "Unpin" else "Pin",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CardWhite
+                        )
+                    }
+                }
+                if (isDeleteSwipe) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Delete", style = MaterialTheme.typography.labelMedium, color = CardWhite)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CardWhite, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    ) {
+        WorldTimeDraftRow(
+            draft = draft,
+            isPlaying = isPlaying,
+            onClick = onClick,
+            onTogglePlay = onTogglePlay,
+            onTogglePin = onTogglePin,
+            onDuplicate = onDuplicate,
+            onDeleteClick = onDeleteClick
         )
     }
 }
@@ -414,7 +639,7 @@ private fun MonochromeSearchBar(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search song titles or lyric lines...",
+                        text = "Search titles, lyrics, or key...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = InkTertiary,
                         maxLines = 1,
@@ -453,8 +678,7 @@ private fun WorldTimeDraftRow(
     onTogglePlay: () -> Unit,
     onTogglePin: () -> Unit,
     onDuplicate: () -> Unit,
-    onDeleteClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onDeleteClick: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -481,7 +705,7 @@ private fun WorldTimeDraftRow(
         } else {
             append("LYRICS")
         }
-        append(" · ${draft.bpm} BPM")
+        append(" · ${draft.songKey} · ${draft.bpm} BPM")
         if (draft.isPinned) append(" · PIN")
     }
 
@@ -495,7 +719,7 @@ private fun WorldTimeDraftRow(
         shape = RoundedCornerShape(18.dp),
         color = cardBg,
         border = if (isPlaying) null else BorderStroke(1.dp, HairlineBorder),
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .bounceClick(scaleDown = 0.975f, onClick = onClick)
     ) {
@@ -509,7 +733,6 @@ private fun WorldTimeDraftRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left column: micro metadata + title + 1-line lyric snippet
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -548,7 +771,6 @@ private fun WorldTimeDraftRow(
                     }
                 }
 
-                // Right column: Big clean tabular numerals + tiny sun/moon status icon
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -648,7 +870,6 @@ private fun WorldTimeDraftRow(
                 }
             }
 
-            // Tiny World-Time style corner sun (has audio) / crescent moon (text only)
             Icon(
                 imageVector = if (draft.hasAudio) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
                 contentDescription = null,
@@ -666,85 +887,96 @@ private fun EmptyDraftsState(
     hasQuery: Boolean,
     onCreateNewDraft: () -> Unit,
     onResetFilters: () -> Unit,
+    onOpenTutorial: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val infinite = rememberInfiniteTransition(label = "emptyWave")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "emptyPulse"
+    )
+
     Column(
         modifier = modifier.padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Surface(
+            shape = CircleShape,
+            color = CardWhite,
+            border = BorderStroke(1.dp, HairlineBorder),
+            modifier = Modifier.size(64.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AnimatedEqualizerBars(
+                    isActive = !hasQuery,
+                    color = Obsidian.copy(alpha = pulse)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = if (hasQuery) "No matching drafts" else "Quiet studio",
+            text = if (hasQuery) "No matching ideas" else "Blank page ready",
             style = MaterialTheme.typography.titleLarge,
             color = InkPrimary
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = if (hasQuery) {
-                "Try another lyric phrase or reset your filter."
+                "Try another lyric word or clear the active filter."
             } else {
-                "Tap + at the top right to start writing and hum a melody."
+                "Tap + to jot your first verse and capture a melody take right beside it."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = InkSecondary
         )
-        Spacer(modifier = Modifier.height(16.dp))
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Obsidian,
-            modifier = Modifier.bounceClick {
-                if (hasQuery) onResetFilters() else onCreateNewDraft()
+        Spacer(modifier = Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Obsidian,
+                modifier = Modifier.bounceClick {
+                    if (hasQuery) onResetFilters() else onCreateNewDraft()
+                }
+            ) {
+                Text(
+                    text = if (hasQuery) "Reset filters" else "New idea",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                    color = CardWhite,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                )
             }
-        ) {
-            Text(
-                text = if (hasQuery) "Reset filters" else "Create draft",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-                color = CardWhite,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-            )
+
+            if (!hasQuery) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier.bounceClick(onClick = onOpenTutorial)
+                ) {
+                    Text(
+                        text = "Tutorial",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                        color = InkPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
         }
     }
 }
-
-@Suppress("unused")
-private fun formatShortDate(timestampMs: Long): String =
-    SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestampMs))
 
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun DraftsListPreview() {
     LyricPadTheme {
-        val sample1 = Draft(
-            id = "1",
-            title = "Rahein (राहें)",
-            lyrics = "Khamosh galiyon mein\nचाँदनी भी ठहर गई है आज",
-            audioFileName = "a.m4a",
-            audioDurationMs = 100_000L,
-            bpm = 92,
-            isPinned = true
-        )
-        val sample2 = Draft(
-            id = "2",
-            title = "Los Angeles Hook",
-            lyrics = "Midnight highway lights under golden skies",
-            audioFileName = "b.m4a",
-            audioDurationMs = 520_000L,
-            bpm = 110
-        )
-        val sample3 = Draft(
-            id = "3",
-            title = "2AM Roofline",
-            lyrics = "Streetlights hum in 4/4 time",
-            bpm = 96
-        )
         DraftsListContent(
-            uiState = DraftsListUiState(
-                drafts = listOf(sample1, sample2, sample3),
-                quickPinDrafts = listOf(sample1, sample2, sample3),
-                totalCount = 3,
-                withAudioCount = 2,
-                isLoading = false
-            ),
+            uiState = DraftsListUiState(isLoading = false),
+            soundEnabled = true,
+            onToggleSound = {},
+            onOpenTutorial = {},
             onSearchQueryChange = {},
             onFilterChange = {},
             onOpenDraft = {},

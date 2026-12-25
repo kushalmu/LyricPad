@@ -9,6 +9,7 @@ import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.data.model.formatDurationMs
+import com.example.lyricpad.util.RhymeDetector
 import com.example.lyricpad.util.SyllableCounter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -111,13 +112,20 @@ class DraftRepositoryTest {
     }
 
     @Test
-    fun tapTempoAndSyllableCounter_computeAccurateMetrics() {
+    fun tapTempoSyllablesAndRhymeDetector_computeAccurateMetrics() {
         val bpm = MetronomeEngine.calculateBpmFromTaps(listOf(0L, 500L, 1000L, 1500L))
         assertEquals(120, bpm)
 
         assertEquals(0, SyllableCounter.countLine("[Chorus]"))
         assertTrue(SyllableCounter.countLine("Midnight highway") >= 4)
         assertTrue(SyllableCounter.countLine("चाँदनी रात") >= 3)
+
+        val rhymes = RhymeDetector.analyzeLines(
+            "[Verse]\nWalking in the rain\nCalling out your name\nDancing in the night\nEverything feels right"
+        )
+        assertNull(rhymes[0].groupLabel) // [Verse] ignored
+        assertEquals(rhymes[3].groupLabel, rhymes[4].groupLabel) // night / right
+        assertTrue(rhymes[3].groupLabel != null)
     }
 }
 

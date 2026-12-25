@@ -35,6 +35,8 @@ data class Draft(
     val takes: List<AudioTake> = emptyList(),
     val activeTakeId: String? = null,
     val bpm: Int = 96,
+    val songKey: String = "Am",
+    val capo: Int = 0,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
@@ -118,6 +120,9 @@ data class Draft(
 
     fun lineCount(): Int =
         lyrics.lineSequence().count { it.isNotBlank() }
+
+    fun estimatedSingSeconds(): Int =
+        ((wordCount() / 2.2f).toInt()).coerceAtLeast(if (wordCount() > 0) 5 else 0)
 }
 
 fun formatDurationMs(durationMs: Long): String {
