@@ -1,14 +1,11 @@
 package com.example.lyricpad.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -25,16 +22,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -53,25 +45,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.lyricpad.data.model.Draft
+import com.example.lyricpad.ui.theme.LocalReducedMotion
 import com.example.lyricpad.ui.theme.LocalStudioPalette
+import com.example.lyricpad.ui.theme.MonoMicroLabelStyle
+import com.example.lyricpad.ui.theme.StudioMotion
+import com.example.lyricpad.ui.theme.tactilePress
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -79,72 +70,16 @@ import kotlin.math.sin
 
 fun Modifier.bounceClick(
     enabled: Boolean = true,
-    scaleDown: Float = 0.93f,
+    scaleDown: Float = 0.96f,
     onClick: () -> Unit
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val haptic = LocalHapticFeedback.current
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) scaleDown else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "bounceScale"
-    )
-
-    this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            enabled = enabled
-        ) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        }
-}
+): Modifier = tactilePress(enabled = enabled, scaleDown = scaleDown, onClick = onClick)
 
 @Composable
 fun MicroToastPill(
     message: String?,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalStudioPalette.current
-    AnimatedVisibility(
-        visible = !message.isNullOrBlank(),
-        enter = slideInVertically(spring(dampingRatio = 0.68f, stiffness = 420f)) { -it } + fadeIn(),
-        exit = slideOutVertically(tween(200)) { -it } + fadeOut(),
-        modifier = modifier
-    ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = palette.accentSolid,
-            shadowElevation = 8.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(palette.highlightDot)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = message.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = palette.onAccentSolid
-                )
-            }
-        }
-    }
+    AnimatedToastPill(message = message, modifier = modifier)
 }
 
 @Composable
@@ -152,35 +87,34 @@ fun CelebrationRipple(
     triggerKey: Int,
     modifier: Modifier = Modifier
 ) {
-    if (triggerKey <= 0) return
+    if (triggerKey <= 0 || LocalReducedMotion.current) return
     val palette = LocalStudioPalette.current
     val progress = remember(triggerKey) { Animatable(0f) }
     LaunchedEffect(triggerKey) {
         progress.snapTo(0f)
-        progress.animateTo(1f, animationSpec = tween(680, easing = FastOutSlowInEasing))
+        progress.animateTo(1f, animationSpec = tween(520, easing = StudioMotion.DecelerateCurve))
     }
 
     if (progress.value < 0.99f) {
         val p = progress.value
         val alpha = (1f - p).coerceIn(0f, 1f)
-        Canvas(modifier = modifier.size(120.dp)) {
+        Canvas(modifier = modifier.size(116.dp)) {
             val center = Offset(size.width / 2f, size.height / 2f)
             drawCircle(
-                color = palette.accentSolid.copy(alpha = alpha * 0.8f),
-                radius = 22.dp.toPx() + (38.dp.toPx() * p),
+                color = palette.signalAccent.copy(alpha = alpha * 0.85f),
+                radius = 22.dp.toPx() + (34.dp.toPx() * p),
                 center = center,
-                style = Stroke(width = 2.dp.toPx())
+                style = Stroke(width = 1.6.dp.toPx())
             )
-            // 10 radiating geometric particles
-            val particleCount = 10
+            val particleCount = 8
             for (i in 0 until particleCount) {
                 val angle = (2.0 * PI * i) / particleCount
-                val dist = 24.dp.toPx() + (34.dp.toPx() * p)
+                val dist = 24.dp.toPx() + (30.dp.toPx() * p)
                 val px = center.x + (cos(angle) * dist).toFloat()
                 val py = center.y + (sin(angle) * dist).toFloat()
                 drawCircle(
-                    color = (if (i % 2 == 0) palette.highlightDot else palette.accentSolid).copy(alpha = alpha),
-                    radius = (3.5.dp.toPx() * (1f - p * 0.6f)).coerceAtLeast(1f),
+                    color = (if (i % 2 == 0) palette.signalAccent else palette.inkPrimary).copy(alpha = alpha),
+                    radius = (3.dp.toPx() * (1f - p * 0.6f)).coerceAtLeast(1f),
                     center = Offset(px, py)
                 )
             }
@@ -194,28 +128,30 @@ fun BreathingStudioAura(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    if (!isActive || LocalReducedMotion.current) return
     val infinite = rememberInfiniteTransition(label = "aura")
     val rotation by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing)),
         label = "auraRot"
     )
     val pulse by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0.94f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "auraPulse"
     )
 
-    if (isActive) {
-        Box(
-            modifier = modifier
-                .scale(pulse)
-                .graphicsLayer { rotationZ = rotation }
-                .border(1.2.dp, color.copy(alpha = 0.35f), CircleShape)
-        )
-    }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pulse
+                scaleY = pulse
+                rotationZ = rotation
+            }
+            .border(1.dp, color.copy(alpha = 0.42f), CircleShape)
+    )
 }
 
 @Composable
@@ -225,21 +161,12 @@ fun OverlappingSquircleStack(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalStudioPalette.current
-    val items = drafts.take(5)
+    val items = drafts.take(4)
     if (items.isEmpty()) return
 
-    val shades = listOf(
-        palette.accentSolid,
-        palette.inkPrimary.copy(alpha = 0.8f),
-        palette.inkSecondary,
-        palette.inkTertiary,
-        palette.warmSand
-    )
-
-    Box(modifier = modifier.height(38.dp)) {
+    Box(modifier = modifier.height(36.dp)) {
         items.forEachIndexed { index, draft ->
-            val bg = if (draft.hasAudio) shades[index % shades.size] else palette.softSurface
-            val textColor = if (draft.hasAudio) palette.onAccentSolid else palette.inkPrimary
+            val bg = if (draft.hasAudio) palette.glassElevated else palette.glassSurface
             val initials = draft.displayTitle()
                 .trim()
                 .take(2)
@@ -249,30 +176,30 @@ fun OverlappingSquircleStack(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .offset(x = (index * 24).dp)
+                    .offset(x = (index * 23).dp)
                     .zIndex((items.size - index).toFloat())
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(bg)
-                    .border(2.dp, palette.canvas, RoundedCornerShape(11.dp))
-                    .bounceClick(scaleDown = 0.88f) { onDraftClick(draft.id) }
+                    .border(1.dp, palette.specularTop, RoundedCornerShape(10.dp))
+                    .tactilePress(scaleDown = 0.92f) { onDraftClick(draft.id) }
             ) {
                 Text(
                     text = initials,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                    style = MonoMicroLabelStyle.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     ),
-                    color = textColor
+                    color = palette.inkPrimary
                 )
                 if (draft.hasAudio) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
+                            .padding(3.dp)
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(palette.highlightDot)
+                            .background(palette.signalAccent)
                     )
                 }
             }
@@ -288,70 +215,12 @@ fun SlidingPillToggle(
     onSelect: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalStudioPalette.current
-    BoxWithConstraints(
-        modifier = modifier
-            .height(36.dp)
-            .width(142.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.card)
-            .border(palette.borderWidthDp, palette.border, RoundedCornerShape(18.dp))
-            .padding(3.dp)
-    ) {
-        val halfWidth = maxWidth / 2
-        val thumbOffset by animateDpAsState(
-            targetValue = if (isRightSelected) halfWidth else 0.dp,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMedium
-            ),
-            label = "pillOffset"
-        )
-
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .width(halfWidth)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(15.dp))
-                .background(palette.accentSolid)
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onSelect(false) }
-            ) {
-                Text(
-                    text = leftLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (!isRightSelected) palette.onAccentSolid else palette.inkSecondary
-                )
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onSelect(true) }
-            ) {
-                Text(
-                    text = rightLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isRightSelected) palette.onAccentSolid else palette.inkSecondary
-                )
-            }
-        }
-    }
+    GlassTabMorphBar(
+        labels = listOf(leftLabel, rightLabel),
+        selectedIndex = if (isRightSelected) 1 else 0,
+        onSelect = { onSelect(it == 1) },
+        modifier = modifier.width(156.dp)
+    )
 }
 
 data class DockDestination(
@@ -359,6 +228,9 @@ data class DockDestination(
     val contentDescription: String
 )
 
+/**
+ * Apple Liquid Glass translucent pill dock housing crisp Nothing-style circular triggers.
+ */
 @Composable
 fun FloatingThreeCircleDock(
     destinations: List<DockDestination>,
@@ -367,57 +239,64 @@ fun FloatingThreeCircleDock(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalStudioPalette.current
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        destinations.forEachIndexed { index, dest ->
-            val selected = index == selectedIndex
-            val bgColor by animateColorAsState(
-                targetValue = if (selected) palette.accentSolid else palette.card,
-                animationSpec = tween(220),
-                label = "dockBg$index"
-            )
-            val iconColor by animateColorAsState(
-                targetValue = if (selected) palette.onAccentSolid else palette.inkPrimary,
-                animationSpec = tween(220),
-                label = "dockTint$index"
-            )
-            val scale by animateFloatAsState(
-                targetValue = if (selected) 1.07f else 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "dockScale$index"
-            )
+    val reducedMotion = LocalReducedMotion.current
 
-            Surface(
-                shape = CircleShape,
-                color = bgColor,
-                border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
-                shadowElevation = if (selected) 8.dp else 2.dp,
-                modifier = Modifier
-                    .size(50.dp)
-                    .scale(scale)
-                    .bounceClick(scaleDown = 0.87f) { onSelect(index) }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        targetState = dest.icon,
-                        transitionSpec = {
-                            (scaleIn(spring(stiffness = 500f)) + fadeIn())
-                                .togetherWith(fadeOut(tween(120)))
-                        },
-                        label = "dockIcon$index"
-                    ) { icon ->
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = dest.contentDescription,
-                            tint = iconColor,
-                            modifier = Modifier.size(21.dp)
-                        )
+    LiquidGlassSurface(
+        cornerRadius = 30.dp,
+        elevated = true,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            destinations.forEachIndexed { index, dest ->
+                val selected = index == selectedIndex
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) palette.accentSolid else Color.Transparent,
+                    animationSpec = tween(StudioMotion.MICRO_MS, easing = StudioMotion.DecelerateCurve),
+                    label = "dockBg$index"
+                )
+                val iconColor by animateColorAsState(
+                    targetValue = if (selected) palette.onAccentSolid else palette.inkSecondary,
+                    animationSpec = tween(StudioMotion.MICRO_MS),
+                    label = "dockTint$index"
+                )
+                val scale by animateFloatAsState(
+                    targetValue = if (selected && !reducedMotion) 1.04f else 1f,
+                    animationSpec = StudioMotion.MorphSpring,
+                    label = "dockScale$index"
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = bgColor,
+                    border = if (selected) BorderStroke(0.75.dp, palette.specularTop.copy(alpha = 0.4f)) else null,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .tactilePress(scaleDown = 0.90f) { onSelect(index) }
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = dest.icon,
+                            transitionSpec = {
+                                (scaleIn(spring(stiffness = 480f)) + fadeIn(tween(120)))
+                                    .togetherWith(fadeOut(tween(100)))
+                            },
+                            label = "dockIcon$index"
+                        ) { icon ->
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = dest.contentDescription,
+                                tint = iconColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -443,7 +322,8 @@ fun RollingSecondsDrum(
         Text(
             text = String.format(Locale.US, "%02d", prev),
             style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 18.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                fontSize = 15.sp,
                 fontFeatureSettings = "tnum"
             ),
             color = palette.inkTertiary.copy(alpha = 0.45f)
@@ -451,9 +331,9 @@ fun RollingSecondsDrum(
         AnimatedContent(
             targetState = sec,
             transitionSpec = {
-                (slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(150)))
+                (slideInVertically(tween(StudioMotion.FAST_MS, easing = StudioMotion.DecelerateCurve)) { it / 2 } + fadeIn(tween(140)))
                     .togetherWith(
-                        slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { -it / 2 } + fadeOut(tween(150))
+                        slideOutVertically(tween(StudioMotion.FAST_MS, easing = StudioMotion.DecelerateCurve)) { -it / 2 } + fadeOut(tween(140))
                     )
             },
             label = "rollingSec"
@@ -461,20 +341,22 @@ fun RollingSecondsDrum(
             Text(
                 text = String.format(Locale.US, "%02d", value),
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 26.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = if (isLive) palette.recColor else palette.inkPrimary
+                color = if (isLive) palette.signalAccent else palette.inkPrimary
             )
         }
         Text(
             text = String.format(Locale.US, "%02d", next),
             style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 18.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                fontSize = 15.sp,
                 fontFeatureSettings = "tnum"
             ),
-            color = palette.inkTertiary.copy(alpha = 0.3f)
+            color = palette.inkTertiary.copy(alpha = 0.35f)
         )
     }
 }
@@ -486,11 +368,16 @@ fun AnimatedNumberText(
     style: TextStyle,
     color: Color
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    if (reducedMotion) {
+        Text(text = "$number$suffix", style = style, color = color)
+        return
+    }
     AnimatedContent(
         targetState = number,
         transitionSpec = {
-            (slideInVertically(tween(180)) { -it / 2 } + fadeIn())
-                .togetherWith(slideOutVertically(tween(180)) { it / 2 } + fadeOut())
+            (slideInVertically(tween(StudioMotion.FAST_MS, easing = StudioMotion.DecelerateCurve)) { -it / 2 } + fadeIn(tween(140)))
+                .togetherWith(slideOutVertically(tween(StudioMotion.FAST_MS)) { it / 2 } + fadeOut(tween(120)))
         },
         label = "animNum"
     ) { value ->
@@ -502,29 +389,33 @@ fun AnimatedNumberText(
     }
 }
 
+/**
+ * 60fps GPU-scaled equalizer bars using scaleY + bottom TransformOrigin (zero layout height passes).
+ */
 @Composable
 fun AnimatedEqualizerBars(
     isActive: Boolean,
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val infinite = rememberInfiniteTransition(label = "eq")
     val bar1 by infinite.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+        initialValue = 0.30f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(400), RepeatMode.Reverse),
         label = "eq1"
     )
     val bar2 by infinite.animateFloat(
-        initialValue = 0.9f,
+        initialValue = 0.90f,
         targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(320), RepeatMode.Reverse),
         label = "eq2"
     )
     val bar3 by infinite.animateFloat(
-        initialValue = 0.4f,
+        initialValue = 0.40f,
         targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(470), RepeatMode.Reverse),
         label = "eq3"
     )
 
@@ -533,12 +424,20 @@ fun AnimatedEqualizerBars(
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        listOf(bar1, bar2, bar3).forEach { level ->
-            val h: Dp = if (isActive) (4.dp + (12.dp * level)) else 5.dp
+        listOf(bar1, bar2, bar3).forEachIndexed { idx, level ->
+            val scale = when {
+                !isActive -> 0.32f
+                reducedMotion -> if (idx == 1) 0.85f else 0.55f
+                else -> level
+            }
             Box(
                 modifier = Modifier
                     .width(2.5.dp)
-                    .height(h)
+                    .height(16.dp)
+                    .graphicsLayer {
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .clip(RoundedCornerShape(2.dp))
                     .background(color)
             )
@@ -552,38 +451,10 @@ fun PulseRecordOrb(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalStudioPalette.current
-    val infinite = rememberInfiniteTransition(label = "recPulse")
-    val ringScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(tween(820), RepeatMode.Restart),
-        label = "ringScale"
+    HardwareStatusLed(
+        color = if (isRecording) palette.signalAccent else palette.inkPrimary,
+        isPulsing = isRecording,
+        modifier = modifier,
+        sizeDp = 9.dp
     )
-    val ringAlpha by infinite.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(820), RepeatMode.Restart),
-        label = "ringAlpha"
-    )
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(18.dp)
-    ) {
-        if (isRecording) {
-            Box(
-                modifier = Modifier
-                    .size(14.dp)
-                    .scale(ringScale)
-                    .clip(CircleShape)
-                    .background(palette.recColor.copy(alpha = ringAlpha))
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(if (isRecording) palette.recColor else palette.inkPrimary)
-        )
-    }
 }

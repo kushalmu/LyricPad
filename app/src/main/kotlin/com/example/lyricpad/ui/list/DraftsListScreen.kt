@@ -85,6 +85,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -108,7 +110,11 @@ import com.example.lyricpad.ui.components.AnimatedEqualizerBars
 import com.example.lyricpad.ui.components.AnimatedNumberText
 import com.example.lyricpad.ui.components.CloudVaultSheet
 import com.example.lyricpad.ui.components.DockDestination
+import com.example.lyricpad.ui.components.DotMatrixBackdrop
+import com.example.lyricpad.ui.components.DraftSkeletonList
 import com.example.lyricpad.ui.components.FloatingThreeCircleDock
+import com.example.lyricpad.ui.components.HardwareStatusLed
+import com.example.lyricpad.ui.components.LiquidGlassSurface
 import com.example.lyricpad.ui.components.LyricNoterMark
 import com.example.lyricpad.ui.components.MicroToastPill
 import com.example.lyricpad.ui.components.OverlappingSquircleStack
@@ -117,7 +123,11 @@ import com.example.lyricpad.ui.components.bounceClick
 import com.example.lyricpad.ui.theme.AppThemeStyle
 import com.example.lyricpad.ui.theme.LocalStudioPalette
 import com.example.lyricpad.ui.theme.LyricNoterTheme
+import com.example.lyricpad.ui.theme.MonoDataTextStyle
+import com.example.lyricpad.ui.theme.MonoMicroLabelStyle
+import com.example.lyricpad.ui.theme.StudioMotion
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
+import com.example.lyricpad.ui.theme.staggeredEntrance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -355,11 +365,9 @@ internal fun DraftsListContent(
         else -> 1
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.canvas)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        DotMatrixBackdrop()
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -368,7 +376,7 @@ internal fun DraftsListContent(
         ) {
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Top action strip: overlapping squircles + Theme, Vault, Sound, Tutorial, New '+'
+            // Top action strip: overlapping quick-pins or hardware status + Glass actions + Signal Red '+'
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -381,11 +389,21 @@ internal fun DraftsListContent(
                             onDraftClick = onOpenDraft
                         )
                     } else {
-                        Text(
-                            text = palette.style.title.uppercase(),
-                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
-                            color = palette.inkTertiary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            HardwareStatusLed(
+                                color = palette.signalAccent,
+                                isPulsing = false,
+                                sizeDp = 6.dp
+                            )
+                            Text(
+                                text = palette.style.title.uppercase(),
+                                style = MonoMicroLabelStyle,
+                                color = palette.inkTertiary
+                            )
+                        }
                     }
                 }
 
@@ -417,17 +435,18 @@ internal fun DraftsListContent(
 
                     Surface(
                         shape = CircleShape,
-                        color = palette.accentSolid,
-                        shadowElevation = 3.dp,
+                        color = palette.signalAccent,
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(0.75.dp, palette.specularTop.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .size(40.dp)
-                            .bounceClick { onCreateNewDraft() }
+                            .bounceClick(scaleDown = 0.92f) { onCreateNewDraft() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "New draft",
-                                tint = palette.onAccentSolid,
+                                tint = Color.White,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
@@ -437,9 +456,10 @@ internal fun DraftsListContent(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // Brand Title
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
@@ -447,6 +467,7 @@ internal fun DraftsListContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     LyricNoterMark(
+                        dotColor = palette.signalAccent,
                         modifier = Modifier.size(width = 24.dp, height = 22.dp)
                     )
                     Text(
@@ -456,55 +477,100 @@ internal fun DraftsListContent(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) palette.accentSolid else palette.card,
-                    border = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) null else BorderStroke(palette.borderWidthDp, palette.border),
-                    modifier = Modifier.bounceClick {
-                        val next = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) {
-                            DraftFilter.ALL
-                        } else {
-                            DraftFilter.WITH_AUDIO
-                        }
+                Text(
+                    text = "OFFLINE · STUDIO",
+                    style = MonoMicroLabelStyle,
+                    color = palette.inkTertiary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Asymmetric Bento Telemetry Strip (60% Library Status / 40% Filter & View Mode)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val audioFilterActive = uiState.selectedFilter == DraftFilter.WITH_AUDIO
+                LiquidGlassSurface(
+                    elevated = true,
+                    activeHighlight = audioFilterActive,
+                    onClick = {
+                        val next = if (audioFilterActive) DraftFilter.ALL else DraftFilter.WITH_AUDIO
                         onFilterChange(next)
-                    }
+                    },
+                    modifier = Modifier.weight(1.45f)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(palette.highlightDot)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "Audio Only",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = if (audioFilterActive) "AUDIO FILTER ON" else "CATALOG",
+                                style = MonoMicroLabelStyle,
+                                color = if (audioFilterActive) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkTertiary
+                            )
+                            HardwareStatusLed(
+                                color = if (audioFilterActive) palette.signalAccent else palette.inkSecondary,
+                                isPulsing = audioFilterActive,
+                                sizeDp = 5.5.dp
+                            )
+                        }
+                        if (audioFilterActive) {
+                            Text(
+                                text = "${uiState.withAudioCount} With Audio",
+                                style = MonoDataTextStyle.copy(fontSize = 15.sp),
                                 color = palette.onAccentSolid
                             )
                         } else {
                             AnimatedNumberText(
                                 number = uiState.totalCount,
-                                suffix = " · ${uiState.withAudioCount} audio",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.inkSecondary
+                                suffix = " drafts · ${uiState.withAudioCount} audio",
+                                style = MonoDataTextStyle.copy(fontSize = 13.sp),
+                                color = palette.inkPrimary
                             )
                         }
+                    }
+                }
+
+                LiquidGlassSurface(
+                    onClick = onOpenVault,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (isMasonryLayout) "PINBOARD" else "LIST VIEW",
+                            style = MonoMicroLabelStyle,
+                            color = palette.inkTertiary
+                        )
+                        Text(
+                            text = "Vault Sync ↗",
+                            style = MonoDataTextStyle.copy(fontSize = 13.sp),
+                            color = palette.inkPrimary
+                        )
                     }
                 }
             }
 
             AnimatedVisibility(
                 visible = showSearchBar || uiState.searchQuery.isNotEmpty(),
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeIn(),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut()
+                enter = expandVertically(tween(StudioMotion.FAST_MS, easing = StudioMotion.DecelerateCurve)) + fadeIn(tween(StudioMotion.FAST_MS)),
+                exit = shrinkVertically(tween(StudioMotion.MICRO_MS)) + fadeOut(tween(StudioMotion.MICRO_MS))
             ) {
                 Column {
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     MonochromeSearchBar(
                         query = uiState.searchQuery,
                         onQueryChange = onSearchQueryChange,
@@ -516,9 +582,15 @@ internal fun DraftsListContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            if (!uiState.isLoading && uiState.drafts.isEmpty()) {
+            if (uiState.isLoading) {
+                DraftSkeletonList(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else if (uiState.drafts.isEmpty()) {
                 EmptyDraftsState(
                     hasQuery = uiState.searchQuery.isNotBlank() || uiState.selectedFilter != DraftFilter.ALL,
                     onCreateNewDraft = onCreateNewDraft,
@@ -551,6 +623,7 @@ internal fun DraftsListContent(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(items = uiState.drafts, key = { it.id }) { draft ->
+                                val idx = uiState.drafts.indexOf(draft).coerceAtLeast(0)
                                 val isPlayingThisDraft =
                                     uiState.playbackState.activeDraftId == draft.id &&
                                         uiState.playbackState.isPlaying
@@ -558,7 +631,8 @@ internal fun DraftsListContent(
                                     draft = draft,
                                     isPlaying = isPlayingThisDraft,
                                     onClick = { onOpenDraft(draft.id) },
-                                    onTogglePlay = { onTogglePlayPreview(draft) }
+                                    onTogglePlay = { onTogglePlayPreview(draft) },
+                                    modifier = Modifier.staggeredEntrance(idx)
                                 )
                             }
                         }
@@ -572,6 +646,7 @@ internal fun DraftsListContent(
                                 items = uiState.drafts,
                                 key = { it.id }
                             ) { draft ->
+                                val idx = uiState.drafts.indexOf(draft).coerceAtLeast(0)
                                 val isPlayingThisDraft =
                                     uiState.playbackState.activeDraftId == draft.id &&
                                         uiState.playbackState.isPlaying
@@ -593,13 +668,15 @@ internal fun DraftsListContent(
                                         soundEffects?.play(UiSound.TAP)
                                         pendingDeleteDraft = draft
                                     },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(220),
-                                        placementSpec = spring(
-                                            dampingRatio = 0.78f,
-                                            stiffness = Spring.StiffnessMediumLow
+                                    modifier = Modifier
+                                        .staggeredEntrance(idx)
+                                        .animateItem(
+                                            fadeInSpec = tween(StudioMotion.FAST_MS),
+                                            placementSpec = spring(
+                                                dampingRatio = 0.8f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
                                         )
-                                    )
                                 )
                             }
                         }
@@ -694,16 +771,12 @@ private fun TopMiniCircle(
     onClick: () -> Unit,
     tint: androidx.compose.ui.graphics.Color = LocalStudioPalette.current.inkPrimary
 ) {
-    val palette = LocalStudioPalette.current
-    Surface(
-        shape = CircleShape,
-        color = palette.card,
-        border = BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier
-            .size(36.dp)
-            .bounceClick(onClick = onClick)
+    LiquidGlassSurface(
+        cornerRadius = 18.dp,
+        onClick = onClick,
+        modifier = Modifier.size(36.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
                 imageVector = icon,
                 contentDescription = description,
@@ -719,23 +792,17 @@ private fun PinterestDraftCard(
     draft: Draft,
     isPlaying: Boolean,
     onClick: () -> Unit,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalStudioPalette.current
-    val cardBg by animateColorAsState(
-        targetValue = if (isPlaying) palette.accentSolid else palette.card,
-        label = "pinCardBg"
-    )
     val titleColor = if (isPlaying) palette.onAccentSolid else palette.inkPrimary
     val subColor = if (isPlaying) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkSecondary
 
-    Surface(
-        shape = RoundedCornerShape(palette.cardCornerDp),
-        color = cardBg,
-        border = if (isPlaying) null else BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .bounceClick(scaleDown = 0.95f, onClick = onClick)
+    LiquidGlassSurface(
+        activeHighlight = isPlaying,
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -744,18 +811,17 @@ private fun PinterestDraftCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${draft.songKey} · ${draft.bpm}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                    text = "${draft.songKey} · ${draft.bpm} BPM",
+                    style = MonoMicroLabelStyle,
                     color = subColor
                 )
-                Icon(
-                    imageVector = if (draft.hasAudio) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
-                    contentDescription = null,
-                    tint = palette.highlightDot,
-                    modifier = Modifier.size(12.dp)
+                HardwareStatusLed(
+                    color = if (draft.hasAudio) palette.signalAccent else palette.inkTertiary.copy(alpha = 0.45f),
+                    isPulsing = isPlaying,
+                    sizeDp = 5.5.dp
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             Text(
                 text = draft.displayTitle(),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -776,17 +842,17 @@ private fun PinterestDraftCard(
             }
             if (draft.hasAudio) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isPlaying) palette.onAccentSolid.copy(alpha = 0.16f) else palette.softSurface,
-                    modifier = Modifier.bounceClick(onClick = onTogglePlay)
+                LiquidGlassSurface(
+                    cornerRadius = 12.dp,
+                    elevated = true,
+                    onClick = onTogglePlay
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isPlaying) {
-                            AnimatedEqualizerBars(isActive = true, color = palette.highlightDot)
+                            AnimatedEqualizerBars(isActive = true, color = palette.signalAccent)
                             Spacer(modifier = Modifier.width(6.dp))
                         } else {
                             Icon(Icons.Rounded.Mic, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(13.dp))
@@ -794,8 +860,8 @@ private fun PinterestDraftCard(
                         }
                         Text(
                             text = formatClockDurationMs(draft.effectiveAudioDurationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = titleColor
+                            style = MonoMicroLabelStyle,
+                            color = palette.inkPrimary
                         )
                     }
                 }
@@ -903,10 +969,16 @@ private fun MonochromeSearchBar(
     onClose: () -> Unit
 ) {
     val palette = LocalStudioPalette.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused || query.isNotEmpty()) palette.signalAccent else palette.border,
+        animationSpec = tween(StudioMotion.FAST_MS),
+        label = "searchFocusBorder"
+    )
     Surface(
         shape = RoundedCornerShape(palette.cardCornerDp),
-        color = palette.card,
-        border = BorderStroke(palette.borderWidthDp, palette.border),
+        color = palette.glassElevated,
+        border = BorderStroke(if (focused) 1.2.dp else palette.borderWidthDp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
@@ -920,7 +992,7 @@ private fun MonochromeSearchBar(
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
-                tint = palette.inkTertiary,
+                tint = if (focused) palette.signalAccent else palette.inkTertiary,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -942,8 +1014,10 @@ private fun MonochromeSearchBar(
                     onValueChange = onQueryChange,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.inkPrimary),
-                    cursorBrush = SolidColor(palette.accentSolid),
-                    modifier = Modifier.fillMaxWidth()
+                    cursorBrush = SolidColor(palette.signalAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused }
                 )
             }
             IconButton(
@@ -974,19 +1048,14 @@ private fun WorldTimeDraftRow(
     val palette = LocalStudioPalette.current
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val cardBg by animateColorAsState(
-        targetValue = if (isPlaying) palette.accentSolid else palette.softSurface,
-        animationSpec = tween(240),
-        label = "rowBg"
-    )
     val titleColor by animateColorAsState(
         targetValue = if (isPlaying) palette.onAccentSolid else palette.inkPrimary,
-        animationSpec = tween(240),
+        animationSpec = tween(StudioMotion.FAST_MS),
         label = "rowTitle"
     )
     val subColor by animateColorAsState(
         targetValue = if (isPlaying) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkSecondary,
-        animationSpec = tween(240),
+        animationSpec = tween(StudioMotion.FAST_MS),
         label = "rowSub"
     )
 
@@ -1007,13 +1076,11 @@ private fun WorldTimeDraftRow(
         "${draft.lineCount().coerceAtLeast(1)}L"
     }
 
-    Surface(
-        shape = RoundedCornerShape(palette.cardCornerDp),
-        color = cardBg,
-        border = if (isPlaying) null else BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .bounceClick(scaleDown = 0.975f, onClick = onClick)
+    LiquidGlassSurface(
+        elevated = true,
+        activeHighlight = isPlaying,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Box(
             modifier = Modifier
@@ -1030,16 +1097,23 @@ private fun WorldTimeDraftRow(
                         .weight(1f)
                         .padding(end = 12.dp)
                 ) {
-                    Text(
-                        text = metaLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 11.sp,
-                            letterSpacing = 0.4.sp
-                        ),
-                        color = subColor,
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HardwareStatusLed(
+                            color = if (draft.hasAudio) palette.signalAccent else palette.inkTertiary.copy(alpha = 0.4f),
+                            isPulsing = isPlaying,
+                            sizeDp = 5.dp
+                        )
+                        Text(
+                            text = metaLabel,
+                            style = MonoMicroLabelStyle,
+                            color = subColor,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = draft.displayTitle(),
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -1088,7 +1162,7 @@ private fun WorldTimeDraftRow(
                                 if (active) {
                                     AnimatedEqualizerBars(
                                         isActive = true,
-                                        color = palette.highlightDot,
+                                        color = palette.signalAccent,
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
                                 } else if (draft.hasAudio) {
@@ -1155,15 +1229,6 @@ private fun WorldTimeDraftRow(
                     }
                 }
             }
-
-            Icon(
-                imageVector = if (draft.hasAudio) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
-                contentDescription = null,
-                tint = palette.highlightDot.copy(alpha = if (draft.hasAudio) 0.95f else 0.5f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(12.dp)
-            )
         }
     }
 }

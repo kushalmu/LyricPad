@@ -154,12 +154,20 @@ class EditorViewModelTest {
     @Test
     fun undoRedoChordsKeyCapoAndRhymes_updateStateAndPersist() = runTest(testDispatcher) {
         val store = InMemoryDraftStore()
+        store.upsertDraft(
+            Draft(
+                id = "draft-4",
+                audioFileName = "vox.m4a",
+                audioDurationMs = 12_000L
+            )
+        )
         val repo = DraftRepository(store = store, ioDispatcher = testDispatcher)
+        val fakePlayer = FakePlayerController()
         val vm = EditorViewModel(
             draftId = "draft-4",
             repository = repo,
             recorder = FakeRecorderController(),
-            player = FakePlayerController(),
+            player = fakePlayer,
             autosaveDebounceMs = 500L
         )
         val collectJob = launch { vm.uiState.collect() }
@@ -174,6 +182,8 @@ class EditorViewModelTest {
         vm.onToggleSyllables()
         vm.onSelectFxPreset(AudioFxPreset.CRISP)
         vm.onTabChange(EditorTab.AUDIO)
+        vm.onPreviewTrimSelection()
+        vm.onDropMarker("Hook")
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.canUndo)
@@ -183,6 +193,9 @@ class EditorViewModelTest {
         assertEquals(2, vm.uiState.value.capo)
         assertEquals(AudioFxPreset.CRISP, vm.uiState.value.fxPreset)
         assertEquals(EditorTab.AUDIO, vm.uiState.value.activeTab)
+        assertTrue(fakePlayer.state.value.isPlaying)
+        assertEquals(1, vm.uiState.value.markers.size)
+        assertTrue(vm.uiState.value.markers.first().label.startsWith("Hook"))
 
         vm.onUndo()
         advanceUntilIdle()
@@ -237,6 +250,22 @@ class FakePlayerController : AudioPlayerController {
             activeFileName = audioFileName,
             isPlaying = !playing,
             durationMs = fallbackDurationMs
+        )
+    }
+
+    override fun playRange(
+        draftId: String,
+        audioFileName: String,
+        startMs: Long,
+        endMs: Long,
+        fallbackDurationMs: Long
+    ) {
+        _state.value = _state.value.copy(
+            activeDraftId = draftId,
+            activeFileName = audioFileName,
+            isPlaying = true,
+            positionMs = startMs,
+            durationMs = fallbackDurationMs.coerceAtLeast(endMs)
         )
     }
 

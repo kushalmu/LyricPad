@@ -54,6 +54,7 @@ class VoiceMemoPlayer(
     private var loadedFileName: String? = null
     private var progressJob: Job? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var rangeEndLimitMs: Long? = null
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
@@ -63,6 +64,7 @@ class VoiceMemoPlayer(
     }
 
     override fun togglePlayPause(draftId: String, audioFileName: String, fallbackDurationMs: Long) {
+        rangeEndLimitMs = null
         val current = _state.value
         if (current.activeDraftId == draftId && loadedFileName == audioFileName && mediaPlayer != null) {
             if (current.isPlaying) pause() else resume()
@@ -81,6 +83,61 @@ class VoiceMemoPlayer(
         }
 
         startPlayingFile(draftId, audioFileName, file, fallbackDurationMs)
+    }
+
+    override fun playRange(
+        draftId: String,
+        audioFileName: String,
+        startMs: Long,
+        endMs: Long,
+        fallbackDurationMs: Long
+    ) {
+        val clampedStart = startMs.coerceAtLeast(0L)
+        val clampedEnd = endMs.coerceAtLeast(clampedStart + 250L)
+        rangeEndLimitMs = clampedEnd
+
+        val current = _state.value
+        val player = mediaPlayer
+        if (player != null && current.activeDraftId == draftId && loadedFileName == audioFileName) {
+            val total = runCatching { player.duration.toLong() }.getOrDefault(0L)
+                .takeIf { it > 0L } ?: fallbackDurationMs
+            runCatching {
+                player.seekTo(clampedStart.toInt().coerceAtMost(total.toInt().coerceAtLeast(0)))
+                requestAudioFocus()
+                player.playbackParams = PlaybackParams().setSpeed(current.playbackSpeed)
+                if (!player.isPlaying) player.start()
+            }
+            _state.value = _state.value.copy(
+                isPlaying = true,
+                positionMs = clampedStart,
+                durationMs = total,
+                errorMessage = null
+            )
+            startProgressTicker()
+            return
+        }
+
+        val file = audioFileStore.getAudioFile(audioFileName)
+        if (!file.exists()) {
+            rangeEndLimitMs = null
+            _state.value = PlaybackState(
+                isLooping = current.isLooping,
+                playbackSpeed = current.playbackSpeed,
+                fxPreset = current.fxPreset,
+                errorMessage = "Audio file not found on device"
+            )
+            return
+        }
+        val baseTotal = fallbackDurationMs.coerceAtLeast(clampedEnd).coerceAtLeast(1L)
+        val initialFrac = (clampedStart.toFloat() / baseTotal.toFloat()).coerceIn(0f, 1f)
+        startPlayingFile(
+            draftId = draftId,
+            audioFileName = audioFileName,
+            file = file,
+            fallbackDurationMs = fallbackDurationMs,
+            initialFraction = initialFrac,
+            autoStart = true
+        )
     }
 
     override fun toggleLoop() {
@@ -389,6 +446,18 @@ class VoiceMemoPlayer(
                 val playing = runCatching { player.isPlaying }.getOrDefault(false)
                 val pos = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
                 val dur = runCatching { player.duration.toLong() }.getOrDefault(_state.value.durationMs)
+                val limitMs = rangeEndLimitMs
+                if (limitMs != null && pos >= limitMs) {
+                    rangeEndLimitMs = null
+                    runCatching { player.pause() }
+                    abandonAudioFocus()
+                    _state.value = _state.value.copy(
+                        isPlaying = false,
+                        positionMs = limitMs.coerceAtMost(dur.coerceAtLeast(limitMs)),
+                        durationMs = dur.coerceAtLeast(_state.value.durationMs)
+                    )
+                    break
+                }
                 _state.value = _state.value.copy(
                     isPlaying = playing,
                     positionMs = pos,

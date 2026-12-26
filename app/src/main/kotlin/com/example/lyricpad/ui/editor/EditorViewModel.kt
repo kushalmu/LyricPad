@@ -71,6 +71,7 @@ data class EditorUiState(
     val isTrimMode: Boolean = false,
     val trimStartFraction: Float = 0.08f,
     val trimEndFraction: Float = 0.92f,
+    val trimErrorShakeTick: Int = 0,
     val isProcessingAudio: Boolean = false,
     val rhymeAnalysis: List<LineRhymeInfo> = emptyList(),
     val rhymeSuggestions: Pair<String, List<String>>? = null,
@@ -124,6 +125,7 @@ class EditorViewModel(
         val isTrimMode: Boolean = false,
         val trimStartFraction: Float = 0.08f,
         val trimEndFraction: Float = 0.92f,
+        val trimErrorShakeTick: Int = 0,
         val isProcessingAudio: Boolean = false,
         val rhymeAnalysis: List<LineRhymeInfo> = emptyList(),
         val rhymeSuggestions: Pair<String, List<String>>? = null,
@@ -193,6 +195,7 @@ class EditorViewModel(
             isTrimMode = local.isTrimMode,
             trimStartFraction = local.trimStartFraction,
             trimEndFraction = local.trimEndFraction,
+            trimErrorShakeTick = local.trimErrorShakeTick,
             isProcessingAudio = local.isProcessingAudio,
             rhymeAnalysis = local.rhymeAnalysis,
             rhymeSuggestions = local.rhymeSuggestions,
@@ -237,6 +240,18 @@ class EditorViewModel(
                 isLoaded = true,
                 saveStatus = if (loaded.isMeaningfullyEmpty()) SaveStatus.IDLE else SaveStatus.SAVED
             )
+        }
+
+        // Auto-pause synced backing beat whenever active vocal playback stops or finishes a range preview
+        viewModelScope.launch {
+            var wasPlaying = false
+            player.state.collect { st ->
+                val activeHere = st.activeDraftId == draftId
+                if (wasPlaying && (!st.isPlaying || !activeHere)) {
+                    backingPlayer?.pauseBeatIfSynced()
+                }
+                wasPlaying = activeHere && st.isPlaying
+            }
         }
     }
 
@@ -412,6 +427,33 @@ class EditorViewModel(
         fields.value = fields.value.copy(trimStartFraction = s, trimEndFraction = e)
     }
 
+    fun onPreviewTrimSelection() {
+        val current = fields.value.draft
+        val activeTake = current.activeTake ?: return
+        if (recorder.state.value.isRecording || fields.value.isProcessingAudio) return
+        val totalMs = activeTake.durationMs.coerceAtLeast(500L)
+        val (sMs, eMs) = AudioEditorEngine.computeTrimBounds(
+            totalMs,
+            fields.value.trimStartFraction,
+            fields.value.trimEndFraction
+        )
+        if (eMs - sMs < 300L) {
+            soundEffects?.play(UiSound.SWIPE_SNAP)
+            fields.value = fields.value.copy(trimErrorShakeTick = fields.value.trimErrorShakeTick + 1)
+            showToast("Selection too short")
+            return
+        }
+        soundEffects?.play(UiSound.POP)
+        player.setFxPreset(fields.value.fxPreset)
+        player.playRange(current.id, activeTake.fileName, sMs, eMs, totalMs)
+        backingPlayer?.playSyncedBeatIfEnabled(
+            draftId = draftId,
+            fileName = current.backingFileName,
+            volume = fields.value.backingVolume,
+            positionMs = sMs
+        )
+    }
+
     fun onApplyTrimKeepSelection() {
         applyAudioEdit(isCutMiddle = false)
     }
@@ -427,6 +469,7 @@ class EditorViewModel(
         if (fields.value.isProcessingAudio || recorder.state.value.isRecording) return
 
         player.stopIfDraft(draftId)
+        backingPlayer?.pauseBeatIfSynced()
         fields.value = fields.value.copy(isProcessingAudio = true)
 
         viewModelScope.launch {
@@ -452,7 +495,8 @@ class EditorViewModel(
 
             result.onSuccess { edited ->
                 val base = flushSaveInternal()
-                val updated = repository.replaceActiveTake(
+                // Keep original take safe by saving the edited version as a new take
+                val updated = repository.addAudioTake(
                     draft = base,
                     audioFileName = edited.fileName,
                     durationMs = edited.durationMs,
@@ -466,9 +510,13 @@ class EditorViewModel(
                     saveStatus = SaveStatus.SAVED,
                     celebrationTick = fields.value.celebrationTick + 1
                 )
-                showToast(if (isCutMiddle) "Section cut ✓" else "Clip trimmed ✓")
+                showToast(if (isCutMiddle) "Saved cut as new take ✓" else "Saved trim as new take ✓")
             }.onFailure { err ->
-                fields.value = fields.value.copy(isProcessingAudio = false)
+                soundEffects?.play(UiSound.SWIPE_SNAP)
+                fields.value = fields.value.copy(
+                    isProcessingAudio = false,
+                    trimErrorShakeTick = fields.value.trimErrorShakeTick + 1
+                )
                 showToast(err.localizedMessage ?: "Audio edit failed")
             }
         }
@@ -482,7 +530,7 @@ class EditorViewModel(
         showToast("FX: ${preset.label}")
     }
 
-    fun onDropMarker() {
+    fun onDropMarker(tag: String = "Pin") {
         val current = fields.value.draft
         if (!current.hasAudio && !recorder.state.value.isRecording) return
         val posMs = when {
@@ -490,16 +538,16 @@ class EditorViewModel(
             player.state.value.activeDraftId == draftId -> player.state.value.positionMs
             else -> 0L
         }
-        val nextNum = fields.value.markers.size + 1
+        val cleanTag = tag.trim().ifBlank { "Pin ${fields.value.markers.size + 1}" }
         val newMarker = AudioMarker(
             positionMs = posMs,
-            label = "Pin $nextNum · ${formatClockDurationMs(posMs)}"
+            label = "$cleanTag · ${formatClockDurationMs(posMs)}"
         )
         val updatedMarkers = (fields.value.markers + newMarker).sortedBy { it.positionMs }
         soundEffects?.play(UiSound.POP)
         fields.value = fields.value.copy(markers = updatedMarkers, saveStatus = SaveStatus.SAVING)
         scheduleAutosave()
-        showToast("Pinned ${formatClockDurationMs(posMs)}")
+        showToast("Pinned $cleanTag at ${formatClockDurationMs(posMs)}")
     }
 
     fun onJumpToMarker(marker: AudioMarker) {
@@ -688,7 +736,20 @@ class EditorViewModel(
         val fileName = current.effectiveAudioFileName ?: return
         if (recorder.state.value.isRecording) return
         soundEffects?.play(UiSound.TAP)
+        val willStart = !(player.state.value.activeDraftId == current.id && player.state.value.isPlaying)
+        player.setFxPreset(fields.value.fxPreset)
         player.togglePlayPause(current.id, fileName, current.effectiveAudioDurationMs)
+        if (willStart) {
+            val resumeMs = if (player.state.value.activeDraftId == current.id) player.state.value.positionMs else 0L
+            backingPlayer?.playSyncedBeatIfEnabled(
+                draftId = draftId,
+                fileName = current.backingFileName,
+                volume = fields.value.backingVolume,
+                positionMs = resumeMs
+            )
+        } else {
+            backingPlayer?.pauseBeatIfSynced()
+        }
     }
 
     fun onSeekToFraction(fraction: Float) {
@@ -696,6 +757,8 @@ class EditorViewModel(
         val fileName = current.effectiveAudioFileName ?: return
         if (recorder.state.value.isRecording) return
         player.seekToFraction(fraction, current.id, fileName, current.effectiveAudioDurationMs)
+        val targetMs = (current.effectiveAudioDurationMs * fraction.coerceIn(0f, 1f)).toLong()
+        backingPlayer?.seekBeatIfPlaying(targetMs)
     }
 
     fun onToggleLoop() {

@@ -13,6 +13,13 @@ interface AudioRecorderController {
 interface AudioPlayerController {
     val state: StateFlow<PlaybackState>
     fun togglePlayPause(draftId: String, audioFileName: String, fallbackDurationMs: Long = 0L)
+    fun playRange(
+        draftId: String,
+        audioFileName: String,
+        startMs: Long,
+        endMs: Long,
+        fallbackDurationMs: Long = 0L
+    )
     fun toggleLoop()
     fun cyclePlaybackSpeed()
     fun setFxPreset(preset: AudioFxPreset)

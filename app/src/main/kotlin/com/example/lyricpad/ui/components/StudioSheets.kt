@@ -82,11 +82,9 @@ fun ThemeStudioSheet(
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (isMasonryLayout) palette.accentSolid else palette.softSurface,
-                border = if (isMasonryLayout) null else BorderStroke(1.dp, palette.border),
-                modifier = Modifier.bounceClick(onClick = onToggleMasonry)
+            LiquidGlassSurface(
+                cornerRadius = 16.dp,
+                onClick = onToggleMasonry
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -95,14 +93,14 @@ fun ThemeStudioSheet(
                     Icon(
                         imageVector = if (isMasonryLayout) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda,
                         contentDescription = null,
-                        tint = if (isMasonryLayout) palette.onAccentSolid else palette.inkPrimary,
+                        tint = if (isMasonryLayout) palette.signalAccent else palette.inkPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (isMasonryLayout) "Pinboard" else "List",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isMasonryLayout) palette.onAccentSolid else palette.inkPrimary
+                        color = palette.inkPrimary
                     )
                 }
             }
@@ -280,10 +278,8 @@ fun CloudVaultSheet(
         }
 
         // Storage Summary Card
-        Surface(
-            shape = RoundedCornerShape(palette.cardCornerDp),
-            color = palette.softSurface,
-            border = BorderStroke(palette.borderWidthDp, palette.border),
+        LiquidGlassSurface(
+            elevated = true,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(

@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,31 +93,38 @@ fun MinimalStartupSplash(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.canvas)
+        modifier = Modifier.fillMaxSize()
     ) {
+        DotMatrixBackdrop()
+
         Box(
             modifier = Modifier
                 .size(216.dp)
-                .scale(ringScale.value)
-                .border(1.dp, palette.border, CircleShape)
+                .graphicsLayer {
+                    scaleX = ringScale.value
+                    scaleY = ringScale.value
+                }
+                .border(0.85.dp, palette.specularTop, CircleShape)
         )
         Box(
             modifier = Modifier
                 .size(146.dp)
-                .scale(ringScale.value * 0.96f)
-                .border(1.dp, palette.border.copy(alpha = 0.75f), CircleShape)
+                .graphicsLayer {
+                    val s = ringScale.value * 0.96f
+                    scaleX = s
+                    scaleY = s
+                }
+                .border(0.75.dp, palette.hairline, CircleShape)
         )
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.alpha(logoAlpha.value)
+            modifier = Modifier.graphicsLayer { alpha = logoAlpha.value }
         ) {
             LyricNoterMark(
                 revealProgress = barsProgress.value,
                 inkColor = palette.inkPrimary,
-                dotColor = palette.highlightDot,
+                dotColor = palette.signalAccent,
                 modifier = Modifier.size(width = 48.dp, height = 44.dp)
             )
 
@@ -126,29 +134,28 @@ fun MinimalStartupSplash(
                 text = "LyricNoter",
                 style = MaterialTheme.typography.headlineLarge.copy(
                     fontSize = 30.sp,
-                    letterSpacing = (-0.8).sp,
+                    letterSpacing = (-1.0).sp,
                     fontWeight = FontWeight.Medium
                 ),
                 color = palette.inkPrimary
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.alpha(subtitleAlpha.value)
+                modifier = Modifier.graphicsLayer { alpha = subtitleAlpha.value }
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(palette.highlightDot)
+                HardwareStatusLed(
+                    color = palette.signalAccent,
+                    isPulsing = true,
+                    sizeDp = 6.dp
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "STUDIO · v4",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 11.sp,
+                    text = "LIQUID STUDIO · V4",
+                    style = com.example.lyricpad.ui.theme.MonoMicroLabelStyle.copy(
+                        fontSize = 10.sp,
                         letterSpacing = 1.6.sp
                     ),
                     color = palette.inkSecondary

@@ -29,7 +29,7 @@ enum class LyricAlignChoice(val label: String, val textAlign: TextAlign) {
 }
 
 data class AppPreferences(
-    val themeStyle: AppThemeStyle = AppThemeStyle.SWISS_STUDIO,
+    val themeStyle: AppThemeStyle = AppThemeStyle.NOTHING_DOT,
     val isMasonryLayout: Boolean = false,
     val fontChoice: EditorFontChoice = EditorFontChoice.SANS,
     val fontSizeSp: Int = 18,
@@ -118,8 +118,8 @@ class PreferencesStore(context: Context) {
 
     private fun readPrefs(): AppPreferences {
         val theme = runCatching {
-            AppThemeStyle.valueOf(prefs.getString(KEY_THEME_STYLE, AppThemeStyle.SWISS_STUDIO.name)!!)
-        }.getOrDefault(AppThemeStyle.SWISS_STUDIO)
+            AppThemeStyle.valueOf(prefs.getString(KEY_THEME_STYLE, AppThemeStyle.NOTHING_DOT.name)!!)
+        }.getOrDefault(AppThemeStyle.NOTHING_DOT)
         val font = runCatching {
             EditorFontChoice.valueOf(prefs.getString(KEY_FONT, EditorFontChoice.SANS.name)!!)
         }.getOrDefault(EditorFontChoice.SANS)

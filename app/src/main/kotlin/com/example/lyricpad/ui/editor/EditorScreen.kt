@@ -104,12 +104,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,8 +145,12 @@ import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.ui.components.AnimatedEqualizerBars
 import com.example.lyricpad.ui.components.BreathingStudioAura
 import com.example.lyricpad.ui.components.CelebrationRipple
-import com.example.lyricpad.ui.components.DockDestination
-import com.example.lyricpad.ui.components.FloatingThreeCircleDock
+import com.example.lyricpad.ui.components.CopyMorphIconButton
+import com.example.lyricpad.ui.components.DotMatrixBackdrop
+import com.example.lyricpad.ui.components.GlassTabMorphBar
+import com.example.lyricpad.ui.components.HardwareStatusLed
+import com.example.lyricpad.ui.components.HardwareToggleSwitch
+import com.example.lyricpad.ui.components.LiquidGlassSurface
 import com.example.lyricpad.ui.components.MicroToastPill
 import com.example.lyricpad.ui.components.PulseRecordOrb
 import com.example.lyricpad.ui.components.RollingSecondsDrum
@@ -154,7 +161,11 @@ import com.example.lyricpad.ui.theme.CompactTimerTextStyle
 import com.example.lyricpad.ui.theme.LocalStudioPalette
 import com.example.lyricpad.ui.theme.LyricNoterTheme
 import com.example.lyricpad.ui.theme.LyricTitleTextStyle
+import com.example.lyricpad.ui.theme.MonoDataTextStyle
+import com.example.lyricpad.ui.theme.MonoMicroLabelStyle
+import com.example.lyricpad.ui.theme.StudioMotion
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
+import com.example.lyricpad.ui.theme.shakeOnTrigger
 import com.example.lyricpad.util.DraftSharer
 import com.example.lyricpad.util.SyllableCounter
 import kotlinx.coroutines.delay
@@ -303,6 +314,7 @@ fun EditorScreen(
         onCycleSpeed = viewModel::onCycleSpeed,
         onToggleTrimMode = viewModel::onToggleTrimMode,
         onTrimRangeChange = viewModel::onTrimRangeChange,
+        onPreviewTrim = viewModel::onPreviewTrimSelection,
         onApplyTrim = viewModel::onApplyTrimKeepSelection,
         onApplyCutMiddle = viewModel::onApplyCutMiddle,
         onSelectFxPreset = viewModel::onSelectFxPreset,
@@ -376,10 +388,11 @@ internal fun EditorContent(
     onCycleSpeed: () -> Unit,
     onToggleTrimMode: () -> Unit,
     onTrimRangeChange: (Float, Float) -> Unit,
+    onPreviewTrim: () -> Unit,
     onApplyTrim: () -> Unit,
     onApplyCutMiddle: () -> Unit,
     onSelectFxPreset: (AudioFxPreset) -> Unit,
-    onDropMarker: () -> Unit,
+    onDropMarker: (String) -> Unit,
     onJumpToMarker: (AudioMarker) -> Unit,
     onRemoveMarker: (String) -> Unit,
     onPickBackingTrack: () -> Unit,
@@ -411,9 +424,11 @@ internal fun EditorContent(
     var showShareSheet by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
+        DotMatrixBackdrop()
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = palette.canvas,
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { _ ->
             Column(
@@ -428,6 +443,7 @@ internal fun EditorContent(
                     activeTab = uiState.activeTab,
                     onBackClick = onBackClick,
                     onTabChange = onTabChange,
+                    onCopyLyrics = onCopyClipboard,
                     onOpenFonts = { showFontSheet = true },
                     onOpenShare = { showShareSheet = true },
                     onTogglePin = onTogglePin,
@@ -438,8 +454,10 @@ internal fun EditorContent(
                     targetState = uiState.activeTab,
                     transitionSpec = {
                         val forward = targetState.ordinal >= initialState.ordinal
-                        (fadeIn(tween(220)) + slideInVertically(tween(220)) { if (forward) it / 20 else -it / 20 })
-                            .togetherWith(fadeOut(tween(150)))
+                        (fadeIn(tween(StudioMotion.FAST_MS, easing = StudioMotion.DecelerateCurve)) +
+                            slideInVertically(tween(StudioMotion.FAST_MS, easing = StudioMotion.DecelerateCurve)) {
+                                if (forward) it / 24 else -it / 24
+                            }).togetherWith(fadeOut(tween(StudioMotion.MICRO_MS)))
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -481,8 +499,6 @@ internal fun EditorContent(
                                 isRecording = isRecordingThisDraft,
                                 isPlaying = isPlayingThisDraft,
                                 isActivePlayback = isActivePlaybackForThisDraft,
-                                onSwitchToWrite = { onTabChange(EditorTab.WRITE) },
-                                onSwitchToCraft = { onTabChange(EditorTab.CRAFT) },
                                 onRecordTap = { onRecordTap(false) },
                                 onAddNewTakeTap = { onRecordTap(true) },
                                 onSelectTake = onSelectTake,
@@ -492,6 +508,7 @@ internal fun EditorContent(
                                 onCycleSpeed = onCycleSpeed,
                                 onToggleTrimMode = onToggleTrimMode,
                                 onTrimRangeChange = onTrimRangeChange,
+                                onPreviewTrim = onPreviewTrim,
                                 onApplyTrim = onApplyTrim,
                                 onApplyCutMiddle = onApplyCutMiddle,
                                 onSelectFxPreset = onSelectFxPreset,
@@ -512,7 +529,6 @@ internal fun EditorContent(
                                 uiState = uiState,
                                 isRecording = isRecordingThisDraft,
                                 onSwitchToWrite = { onTabChange(EditorTab.WRITE) },
-                                onSwitchToAudio = { onTabChange(EditorTab.AUDIO) },
                                 onRecordTap = { onRecordTap(false) },
                                 onSongKeyChange = onSongKeyChange,
                                 onAdjustCapo = onAdjustCapo,
@@ -669,6 +685,7 @@ private fun EditorTopBar(
     activeTab: EditorTab,
     onBackClick: () -> Unit,
     onTabChange: (EditorTab) -> Unit,
+    onCopyLyrics: () -> Unit,
     onOpenFonts: () -> Unit,
     onOpenShare: () -> Unit,
     onTogglePin: () -> Unit,
@@ -692,18 +709,17 @@ private fun EditorTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = palette.accentSolid,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .bounceClick(onClick = onBackClick)
+                LiquidGlassSurface(
+                    cornerRadius = 19.dp,
+                    elevated = true,
+                    onClick = onBackClick,
+                    modifier = Modifier.size(38.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                             contentDescription = "Back",
-                            tint = palette.onAccentSolid,
+                            tint = palette.inkPrimary,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -711,28 +727,23 @@ private fun EditorTopBar(
 
                 AnimatedVisibility(
                     visible = saveStatus != SaveStatus.IDLE,
-                    enter = fadeIn() + slideInVertically { -it / 2 },
-                    exit = fadeOut()
+                    enter = fadeIn(tween(StudioMotion.FAST_MS)) + slideInVertically(tween(StudioMotion.FAST_MS)) { -it / 2 },
+                    exit = fadeOut(tween(StudioMotion.MICRO_MS))
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = palette.card,
-                        border = BorderStroke(palette.borderWidthDp, palette.border)
-                    ) {
+                    LiquidGlassSurface(cornerRadius = 14.dp) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (saveStatus == SaveStatus.SAVING) palette.highlightDot else palette.successColor)
+                            HardwareStatusLed(
+                                color = if (saveStatus == SaveStatus.SAVING) palette.signalAccent else palette.successColor,
+                                isPulsing = saveStatus == SaveStatus.SAVING,
+                                sizeDp = 5.5.dp
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (saveStatus == SaveStatus.SAVING) "Saving" else "Saved",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                text = if (saveStatus == SaveStatus.SAVING) "SAVING" else "SAVED",
+                                style = MonoMicroLabelStyle,
                                 color = palette.inkSecondary
                             )
                         }
@@ -744,57 +755,50 @@ private fun EditorTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = palette.card,
-                    border = BorderStroke(palette.borderWidthDp, palette.border),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .bounceClick(onClick = onOpenFonts)
+                CopyMorphIconButton(onCopy = onCopyLyrics, sizeDp = 36.dp)
+
+                LiquidGlassSurface(
+                    cornerRadius = 18.dp,
+                    onClick = onOpenFonts,
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
                             imageVector = Icons.Rounded.TextFields,
                             contentDescription = "Theme & Fonts",
-                            tint = palette.inkPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = palette.card,
-                    border = BorderStroke(palette.borderWidthDp, palette.border),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .bounceClick(onClick = onOpenShare)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Share & Export",
                             tint = palette.inkPrimary,
                             modifier = Modifier.size(17.dp)
                         )
                     }
                 }
 
+                LiquidGlassSurface(
+                    cornerRadius = 18.dp,
+                    onClick = onOpenShare,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share & Export",
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
                 Box {
-                    Surface(
-                        shape = CircleShape,
-                        color = palette.card,
-                        border = BorderStroke(palette.borderWidthDp, palette.border),
-                        modifier = Modifier
-                            .size(36.dp)
-                            .bounceClick { menuExpanded = true }
+                    LiquidGlassSurface(
+                        cornerRadius = 18.dp,
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreHoriz,
                                 contentDescription = "More options",
                                 tint = palette.inkPrimary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -824,70 +828,12 @@ private fun EditorTopBar(
             }
         }
 
-        // Crisp 3-Tab Sliding Pill: Write | Audio | Craft
-        ThreeSegmentSlidingTabBar(
-            selectedTab = activeTab,
-            onSelect = onTabChange
+        // 60fps GPU-translated Liquid Glass 3-tab selector
+        GlassTabMorphBar(
+            labels = EditorTab.entries.map { it.label },
+            selectedIndex = activeTab.ordinal,
+            onSelect = { index -> onTabChange(EditorTab.entries[index]) }
         )
-    }
-}
-
-@Composable
-private fun ThreeSegmentSlidingTabBar(
-    selectedTab: EditorTab,
-    onSelect: (EditorTab) -> Unit
-) {
-    val palette = LocalStudioPalette.current
-    val tabs = EditorTab.entries
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(19.dp))
-            .background(palette.card)
-            .border(palette.borderWidthDp, palette.border, RoundedCornerShape(19.dp))
-            .padding(3.dp)
-    ) {
-        val segWidth = maxWidth / tabs.size
-        val offset by animateDpAsState(
-            targetValue = segWidth * selectedTab.ordinal,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
-            label = "tabSlide"
-        )
-
-        Box(
-            modifier = Modifier
-                .offset(x = offset)
-                .width(segWidth)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(16.dp))
-                .background(palette.accentSolid)
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            tabs.forEach { tab ->
-                val isSelected = tab == selectedTab
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onSelect(tab) }
-                ) {
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = if (isSelected) palette.onAccentSolid else palette.inkSecondary
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -938,6 +884,13 @@ private fun WriteLyricsBody(
         textAlign = prefs.textAlign.textAlign
     )
 
+    var titleFocused by remember { mutableStateOf(false) }
+    val titleUnderlineColor by animateColorAsState(
+        targetValue = if (titleFocused) palette.signalAccent else palette.hairline,
+        animationSpec = tween(StudioMotion.FAST_MS),
+        label = "titleUnderline"
+    )
+
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -946,7 +899,7 @@ private fun WriteLyricsBody(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -966,20 +919,21 @@ private fun WriteLyricsBody(
                         value = uiState.title,
                         onValueChange = onTitleChange,
                         textStyle = dynamicTitleStyle.copy(color = palette.inkPrimary),
-                        cursorBrush = SolidColor(palette.accentSolid),
+                        cursorBrush = SolidColor(palette.signalAccent),
                         singleLine = false,
                         maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { titleFocused = it.isFocused }
                     )
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (uiState.isToolsExpanded) palette.accentSolid else palette.card,
-                    border = if (uiState.isToolsExpanded) null else BorderStroke(palette.borderWidthDp, palette.border),
-                    modifier = Modifier.bounceClick(onClick = onToggleToolsDrawer)
+                LiquidGlassSurface(
+                    cornerRadius = 14.dp,
+                    activeHighlight = uiState.isToolsExpanded,
+                    onClick = onToggleToolsDrawer
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -993,8 +947,8 @@ private fun WriteLyricsBody(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Tools",
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                            text = "TOOLS",
+                            style = MonoMicroLabelStyle,
                             color = if (uiState.isToolsExpanded) palette.onAccentSolid else palette.inkSecondary
                         )
                     }
@@ -1087,8 +1041,8 @@ private fun WriteLyricsBody(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = palette.border.copy(alpha = 0.7f), thickness = 1.dp)
-            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = titleUnderlineColor, thickness = if (titleFocused) 1.5.dp else 0.85.dp)
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier
@@ -1228,8 +1182,6 @@ private fun AudioLabBody(
     isRecording: Boolean,
     isPlaying: Boolean,
     isActivePlayback: Boolean,
-    onSwitchToWrite: () -> Unit,
-    onSwitchToCraft: () -> Unit,
     onRecordTap: () -> Unit,
     onAddNewTakeTap: () -> Unit,
     onSelectTake: (String) -> Unit,
@@ -1239,10 +1191,11 @@ private fun AudioLabBody(
     onCycleSpeed: () -> Unit,
     onToggleTrimMode: () -> Unit,
     onTrimRangeChange: (Float, Float) -> Unit,
+    onPreviewTrim: () -> Unit,
     onApplyTrim: () -> Unit,
     onApplyCutMiddle: () -> Unit,
     onSelectFxPreset: (AudioFxPreset) -> Unit,
-    onDropMarker: () -> Unit,
+    onDropMarker: (String) -> Unit,
     onJumpToMarker: (AudioMarker) -> Unit,
     onRemoveMarker: (String) -> Unit,
     onPickBackingTrack: () -> Unit,
@@ -1273,85 +1226,121 @@ private fun AudioLabBody(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 100.dp),
+                .padding(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Spacer(modifier = Modifier.height(2.dp))
 
-            // 1. Compact Hero Clock + Rolling Seconds Drum
+            // 1. Asymmetric Bento Hero Row (58% Timecode + Status / 42% Drum + Quick Pin Tags)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    BreathingStudioAura(
-                        isActive = isRecording || isPlaying,
-                        color = if (isRecording) palette.recColor else palette.accentSolid,
-                        modifier = Modifier.size(116.dp)
-                    )
-                    Column {
-                        Text(
-                            text = String.format(Locale.US, "%02d", minutes),
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = 56.sp,
-                                lineHeight = 56.sp,
-                                letterSpacing = (-2).sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = palette.inkPrimary
+                LiquidGlassSurface(
+                    elevated = true,
+                    modifier = Modifier.weight(1.38f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        BreathingStudioAura(
+                            isActive = isRecording || isPlaying,
+                            color = if (isRecording) palette.signalAccent else palette.accentSolid,
+                            modifier = Modifier
+                                .size(98.dp)
+                                .align(Alignment.CenterEnd)
                         )
-                        Text(
-                            text = String.format(Locale.US, "%02d", totalSeconds % 60),
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = 56.sp,
-                                lineHeight = 56.sp,
-                                letterSpacing = (-2).sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (isRecording) palette.recColor else palette.inkPrimary
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                HardwareStatusLed(
+                                    color = when {
+                                        isRecording -> palette.signalAccent
+                                        isPlaying -> palette.successColor
+                                        else -> palette.inkSecondary
+                                    },
+                                    isPulsing = isRecording || isPlaying,
+                                    sizeDp = 6.dp
+                                )
+                                Text(
+                                    text = when {
+                                        isRecording -> "LIVE REC"
+                                        uiState.draft.effectiveTakes.isEmpty() -> "STANDBY"
+                                        else -> "${uiState.draft.effectiveTakes.size} TAKES"
+                                    },
+                                    style = MonoMicroLabelStyle,
+                                    color = if (isRecording) palette.signalAccent else palette.inkTertiary
+                                )
+                            }
+
+                            Text(
+                                text = String.format(Locale.US, "%02d:%02d", minutes, totalSeconds % 60),
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 42.sp,
+                                    lineHeight = 46.sp,
+                                    letterSpacing = (-1.5).sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (isRecording) palette.signalAccent else palette.inkPrimary
+                            )
+
+                            Text(
+                                text = "FX · ${uiState.fxPreset.label.uppercase()}",
+                                style = MonoMicroLabelStyle,
+                                color = palette.inkSecondary
+                            )
+                        }
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                LiquidGlassSurface(
+                    modifier = Modifier.weight(1f)
                 ) {
-                    RollingSecondsDrum(totalSeconds = totalSeconds, isLive = isRecording || isPlaying)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (uiState.draft.effectiveTakes.isEmpty()) "READY" else "${uiState.draft.effectiveTakes.size} TAKES",
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                            color = palette.inkTertiary
-                        )
-                        Text(
-                            text = "FX: ${uiState.fxPreset.label}",
-                            style = CompactTimerTextStyle,
-                            color = palette.inkPrimary
-                        )
-                        if (uiState.draft.hasAudio && !isRecording) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = palette.card,
-                                border = BorderStroke(palette.borderWidthDp, palette.border),
-                                modifier = Modifier.bounceClick(onClick = onDropMarker)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RollingSecondsDrum(totalSeconds = totalSeconds, isLive = isRecording || isPlaying)
+
+                        if (uiState.draft.hasAudio || isRecording) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = palette.highlightDot, modifier = Modifier.size(13.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Pin", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = palette.inkPrimary)
+                                listOf("Pin", "Hook", "Verse").forEach { tag ->
+                                    LiquidGlassSurface(
+                                        cornerRadius = 10.dp,
+                                        onClick = { onDropMarker(tag) }
+                                    ) {
+                                        Text(
+                                            text = tag,
+                                            style = MonoMicroLabelStyle.copy(fontSize = 9.sp),
+                                            color = palette.inkPrimary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
+                        } else {
+                            Text(
+                                text = "PIN MARKERS",
+                                style = MonoMicroLabelStyle.copy(fontSize = 9.sp),
+                                color = palette.inkTertiary
+                            )
                         }
                     }
                 }
             }
 
-            // 2. Takes Row
+            // 2. Takes Selector Strip
             TakeSelectorRow(
                 takes = uiState.draft.effectiveTakes,
                 activeTakeId = activeTake?.id,
@@ -1360,11 +1349,9 @@ private fun AudioLabBody(
                 onAddNewTakeTap = onAddNewTakeTap
             )
 
-            // 3. Waveform Timeline + Trim/Cut Editor + Markers Card
-            Surface(
-                shape = RoundedCornerShape(palette.cardCornerDp),
-                color = palette.softSurface,
-                border = BorderStroke(palette.borderWidthDp, palette.border),
+            // 3. Waveform Timeline + Preview Range & Non-Destructive Trim/Cut + Markers Card
+            LiquidGlassSurface(
+                elevated = true,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1388,33 +1375,58 @@ private fun AudioLabBody(
                         onTrimRangeChange = onTrimRangeChange
                     )
 
-                    // Trim / Cut Action Panel
+                    // Non-Destructive Trim / Cut Action Panel with Preview Range
                     AnimatedVisibility(visible = uiState.isTrimMode && activeTake != null && !isRecording) {
                         val (sMs, eMs) = AudioEditorEngine.computeTrimBounds(
                             totalMs,
                             uiState.trimStartFraction,
                             uiState.trimEndFraction
                         )
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .shakeOnTrigger(uiState.trimErrorShakeTick)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Selection ${formatClockDurationMs(sMs)} – ${formatClockDurationMs(eMs)}",
-                                    style = CompactTimerTextStyle,
-                                    color = palette.inkPrimary
+                                    text = "SLICE ${formatClockDurationMs(sMs)} – ${formatClockDurationMs(eMs)} · SAVES NEW TAKE",
+                                    style = MonoMicroLabelStyle,
+                                    color = palette.inkSecondary
                                 )
                                 if (uiState.isProcessingAudio) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.accentSolid)
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = palette.signalAccent
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                LiquidGlassSurface(
+                                    cornerRadius = 14.dp,
+                                    onClick = { if (!uiState.isProcessingAudio) onPreviewTrim() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.signalAccent, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Preview", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
+                                    }
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = palette.accentSolid,
@@ -1428,21 +1440,19 @@ private fun AudioLabBody(
                                         horizontalArrangement = Arrangement.Center
                                     ) {
                                         Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = palette.onAccentSolid, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text("Keep Trim", style = MaterialTheme.typography.labelMedium, color = palette.onAccentSolid)
                                     }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = palette.card,
-                                    border = BorderStroke(palette.borderWidthDp, palette.border),
+                                LiquidGlassSurface(
+                                    cornerRadius = 14.dp,
+                                    onClick = { if (!uiState.isProcessingAudio) onApplyCutMiddle() },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(36.dp)
-                                        .bounceClick(enabled = !uiState.isProcessingAudio, onClick = onApplyCutMiddle)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("Cut Middle", style = MaterialTheme.typography.labelMedium, color = palette.recColor)
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Text("Cut Middle", style = MaterialTheme.typography.labelMedium, color = palette.signalAccent)
                                     }
                                 }
                             }
@@ -1459,26 +1469,19 @@ private fun AudioLabBody(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             uiState.markers.forEach { marker ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = palette.card,
-                                    border = BorderStroke(palette.borderWidthDp, palette.border),
-                                    modifier = Modifier.bounceClick { onJumpToMarker(marker) }
+                                LiquidGlassSurface(
+                                    cornerRadius = 12.dp,
+                                    onClick = { onJumpToMarker(marker) }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(palette.highlightDot)
-                                        )
+                                        HardwareStatusLed(color = palette.signalAccent, isPulsing = false, sizeDp = 5.dp)
                                         Spacer(modifier = Modifier.width(5.dp))
                                         Text(
                                             text = marker.label,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                            style = MonoMicroLabelStyle.copy(fontSize = 10.sp),
                                             color = palette.inkPrimary
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -1502,6 +1505,7 @@ private fun AudioLabBody(
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = palette.accentSolid,
+                        border = BorderStroke(0.75.dp, palette.specularTop.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1515,16 +1519,16 @@ private fun AudioLabBody(
                                 Text(
                                     text = when {
                                         isRecording -> "RECORDING LIVE"
-                                        takeIndex >= 0 -> "TAKE ${takeIndex + 1} · ${uiState.playbackState.playbackSpeed}x · ${uiState.fxPreset.label}"
+                                        takeIndex >= 0 -> "TAKE ${takeIndex + 1} · ${uiState.playbackState.playbackSpeed}x · ${uiState.fxPreset.label.uppercase()}"
                                         else -> "NO TAKE SELECTED"
                                     },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                    style = MonoMicroLabelStyle,
                                     color = palette.onAccentSolid.copy(alpha = 0.68f)
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = if (activeTake != null) "Drag ruler to scrub or trim" else "Tap mic below to record",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                    text = if (activeTake != null) "Tap Play or drag ruler" else "Tap Rec orb below",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                                     color = palette.onAccentSolid
                                 )
                             }
@@ -1536,16 +1540,16 @@ private fun AudioLabBody(
                                 if (activeTake != null && !isRecording) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = palette.onAccentSolid.copy(alpha = 0.16f),
+                                        color = if (isPlaying) palette.signalAccent else palette.onAccentSolid.copy(alpha = 0.16f),
                                         modifier = Modifier
-                                            .size(36.dp)
+                                            .size(38.dp)
                                             .bounceClick(onClick = onPlayPauseTap)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                                tint = palette.onAccentSolid,
+                                                tint = if (isPlaying) Color.White else palette.onAccentSolid,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -1553,7 +1557,7 @@ private fun AudioLabBody(
                                 }
                                 Text(
                                     text = formatClockDurationMs(displayMs),
-                                    style = TabularTimerTextStyle.copy(fontSize = 22.sp),
+                                    style = TabularTimerTextStyle.copy(fontSize = 21.sp),
                                     color = palette.onAccentSolid
                                 )
                             }
@@ -1596,17 +1600,12 @@ private fun AudioLabBody(
                 }
             }
 
-            // 4. Vocal FX Presets Card
-            Surface(
-                shape = RoundedCornerShape(palette.cardCornerDp),
-                color = palette.card,
-                border = BorderStroke(palette.borderWidthDp, palette.border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            // 4. Vocal FX Presets Bento Strip
+            LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
                         text = "VOCAL FX PRESETS",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                        style = MonoMicroLabelStyle,
                         color = palette.inkTertiary
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1618,11 +1617,10 @@ private fun AudioLabBody(
                     ) {
                         AudioFxPreset.entries.forEach { preset ->
                             val selected = uiState.fxPreset == preset
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) palette.accentSolid else palette.softSurface,
-                                border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
-                                modifier = Modifier.bounceClick { onSelectFxPreset(preset) }
+                            LiquidGlassSurface(
+                                cornerRadius = 14.dp,
+                                activeHighlight = selected,
+                                onClick = { onSelectFxPreset(preset) }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -1635,8 +1633,8 @@ private fun AudioLabBody(
                                     )
                                     Text(
                                         text = preset.tag,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                                        color = if (selected) palette.onAccentSolid.copy(alpha = 0.7f) else palette.inkTertiary
+                                        style = MonoMicroLabelStyle.copy(fontSize = 9.sp),
+                                        color = if (selected) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkTertiary
                                     )
                                 }
                             }
@@ -1659,6 +1657,7 @@ private fun AudioLabBody(
             )
         }
 
+        // Single centered floating Signal Red Record/Stop orb (top bar handles tab switching)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1667,23 +1666,48 @@ private fun AudioLabBody(
             contentAlignment = Alignment.Center
         ) {
             CelebrationRipple(triggerKey = uiState.celebrationTick)
-            FloatingThreeCircleDock(
-                destinations = listOf(
-                    DockDestination(Icons.Rounded.EditNote, "Write lyrics"),
-                    DockDestination(
-                        if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        if (isRecording) "Stop recording" else "Record melody"
-                    ),
-                    DockDestination(Icons.Rounded.MusicNote, "Songcraft")
-                ),
-                selectedIndex = 1,
-                onSelect = { idx ->
-                    when (idx) {
-                        0 -> onSwitchToWrite()
-                        1 -> onRecordTap()
-                        2 -> onSwitchToCraft()
-                    }
+            FloatingRecordOrb(isRecording = isRecording, onClick = onRecordTap)
+        }
+    }
+}
+
+@Composable
+private fun FloatingRecordOrb(
+    isRecording: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalStudioPalette.current
+    LiquidGlassSurface(
+        cornerRadius = 28.dp,
+        elevated = true,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = palette.signalAccent,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (isRecording) "Stop recording" else "Record",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
+            }
+            Text(
+                text = if (isRecording) "STOP REC" else "RECORD",
+                style = MonoMicroLabelStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                color = palette.inkPrimary
             )
         }
     }
@@ -1702,12 +1726,7 @@ private fun BackingTrackCard(
     onRemoveBackingTrack: () -> Unit
 ) {
     val palette = LocalStudioPalette.current
-    Surface(
-        shape = RoundedCornerShape(palette.cardCornerDp),
-        color = palette.card,
-        border = BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1716,13 +1735,13 @@ private fun BackingTrackCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "BACKGROUND BEAT / INSTRUMENTAL",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                        text = "BACKING BEAT / INSTRUMENTAL",
+                        style = MonoMicroLabelStyle,
                         color = palette.inkTertiary
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = draft.backingDisplayName ?: "Import an MP3, WAV, or M4A backing track",
+                        text = draft.backingDisplayName ?: "Import MP3, WAV, or M4A beat",
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                         color = palette.inkPrimary,
                         maxLines = 1,
@@ -1747,33 +1766,28 @@ private fun BackingTrackCard(
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isBeatPlaying) palette.accentSolid else palette.softSurface,
-                            border = if (isBeatPlaying) null else BorderStroke(palette.borderWidthDp, palette.border),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .bounceClick(onClick = onToggleBackingTrack)
+                        LiquidGlassSurface(
+                            cornerRadius = 18.dp,
+                            activeHighlight = isBeatPlaying,
+                            onClick = onToggleBackingTrack,
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                 Icon(
                                     imageVector = if (isBeatPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = "Play beat",
                                     tint = if (isBeatPlaying) palette.onAccentSolid else palette.inkPrimary,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-                        Surface(
-                            shape = CircleShape,
-                            color = palette.softSurface,
-                            border = BorderStroke(palette.borderWidthDp, palette.border),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .bounceClick(onClick = onRemoveBackingTrack)
+                        LiquidGlassSurface(
+                            cornerRadius = 18.dp,
+                            onClick = onRemoveBackingTrack,
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove beat", tint = palette.recColor, modifier = Modifier.size(17.dp))
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove beat", tint = palette.signalAccent, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -1781,38 +1795,36 @@ private fun BackingTrackCard(
             }
 
             AnimatedVisibility(visible = draft.hasBackingTrack) {
-                Column(modifier = Modifier.padding(top = 8.dp)) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Beat Volume ${(backingVolume * 100).toInt()}%",
-                            style = CompactTimerTextStyle,
-                            color = palette.inkSecondary
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (syncWithRecord) palette.accentSolid else palette.softSurface,
-                            border = if (syncWithRecord) null else BorderStroke(palette.borderWidthDp, palette.border),
-                            modifier = Modifier.bounceClick(onClick = onToggleSyncBeatWithRecord)
-                        ) {
+                        Column {
                             Text(
-                                text = if (syncWithRecord) "Play on Rec: On" else "Play on Rec: Off",
+                                text = "MIX VOL ${(backingVolume * 100).toInt()}%",
+                                style = MonoMicroLabelStyle,
+                                color = palette.inkPrimary
+                            )
+                            Text(
+                                text = "Sync beat on Play & Rec",
                                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = if (syncWithRecord) palette.onAccentSolid else palette.inkSecondary,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                color = palette.inkSecondary
                             )
                         }
+                        HardwareToggleSwitch(
+                            checked = syncWithRecord,
+                            onToggle = onToggleSyncBeatWithRecord
+                        )
                     }
 
                     Slider(
                         value = backingVolume,
                         onValueChange = onBackingVolumeChange,
                         colors = SliderDefaults.colors(
-                            thumbColor = palette.accentSolid,
-                            activeTrackColor = palette.accentSolid,
+                            thumbColor = palette.signalAccent,
+                            activeTrackColor = palette.signalAccent,
                             inactiveTrackColor = palette.warmSand
                         )
                     )
@@ -1827,7 +1839,6 @@ private fun SongcraftBody(
     uiState: EditorUiState,
     isRecording: Boolean,
     onSwitchToWrite: () -> Unit,
-    onSwitchToAudio: () -> Unit,
     onRecordTap: () -> Unit,
     onSongKeyChange: (String) -> Unit,
     onAdjustCapo: (Int) -> Unit,
@@ -1863,30 +1874,70 @@ private fun SongcraftBody(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 100.dp),
+                .padding(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Header summary
-            Column {
-                Text(
-                    text = uiState.title.ifBlank { uiState.draft.displayTitle() },
-                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp, lineHeight = 32.sp),
-                    color = palette.inkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.bounceClick(onClick = onSwitchToWrite)
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${uiState.draft.wordCount()} words · ~${uiState.draft.estimatedSingSeconds()}s sing time · ${uiState.songKey} · Capo ${uiState.capo}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.inkSecondary
-                )
+            // Asymmetric Bento Top Summary (62% Song Telemetry / 38% Capo & Key Stepper)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LiquidGlassSurface(
+                    elevated = true,
+                    onClick = onSwitchToWrite,
+                    modifier = Modifier.weight(1.45f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "SONG TELEMETRY",
+                            style = MonoMicroLabelStyle,
+                            color = palette.inkTertiary
+                        )
+                        Text(
+                            text = uiState.title.ifBlank { uiState.draft.displayTitle() },
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${uiState.draft.wordCount()}w · ~${uiState.draft.estimatedSingSeconds()}s sing",
+                            style = MonoDataTextStyle.copy(fontSize = 12.sp),
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+
+                LiquidGlassSurface(
+                    onClick = {
+                        val delta = if (uiState.capo >= 7) -uiState.capo else 1
+                        onAdjustCapo(delta)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "KEY · CAPO",
+                            style = MonoMicroLabelStyle,
+                            color = palette.inkTertiary
+                        )
+                        Text(
+                            text = uiState.songKey,
+                            style = TabularTimerTextStyle.copy(fontSize = 20.sp),
+                            color = palette.signalAccent
+                        )
+                        Text(
+                            text = if (uiState.capo == 0) "Open · Tap +Capo" else "Capo ${uiState.capo}",
+                            style = MonoMicroLabelStyle.copy(fontSize = 10.sp),
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
             }
 
-            // Key & Capo Strip
+            // Key Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1896,36 +1947,18 @@ private fun SongcraftBody(
             ) {
                 listOf("C", "Dm", "Em", "F", "G", "Am", "Bm", "F#m").forEach { k ->
                     val selected = uiState.songKey == k
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) palette.accentSolid else palette.card,
-                        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
-                        modifier = Modifier.bounceClick { onSongKeyChange(k) }
+                    LiquidGlassSurface(
+                        cornerRadius = 14.dp,
+                        activeHighlight = selected,
+                        onClick = { onSongKeyChange(k) }
                     ) {
                         Text(
                             text = k,
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                            style = MonoMicroLabelStyle.copy(fontSize = 11.sp),
                             color = if (selected) palette.onAccentSolid else palette.inkPrimary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                         )
                     }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.card,
-                    border = BorderStroke(palette.borderWidthDp, palette.border),
-                    modifier = Modifier.bounceClick {
-                        val delta = if (uiState.capo >= 7) -uiState.capo else 1
-                        onAdjustCapo(delta)
-                    }
-                ) {
-                    Text(
-                        text = if (uiState.capo == 0) "Capo 0" else "Capo ${uiState.capo}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = palette.inkSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
                 }
             }
 
@@ -1948,10 +1981,8 @@ private fun SongcraftBody(
             )
 
             // Structure Outline + Perform Teleprompter
-            Surface(
-                shape = RoundedCornerShape(palette.cardCornerDp),
-                color = if (uiState.isTeleprompterActive) palette.accentSolid else palette.softSurface,
-                border = if (uiState.isTeleprompterActive) null else BorderStroke(palette.borderWidthDp, palette.border),
+            LiquidGlassSurface(
+                activeHighlight = uiState.isTeleprompterActive,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -1962,18 +1993,18 @@ private fun SongcraftBody(
                     ) {
                         Text(
                             text = "STRUCTURE & TELEPROMPTER",
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                            style = MonoMicroLabelStyle,
                             color = if (uiState.isTeleprompterActive) palette.onAccentSolid.copy(alpha = 0.68f) else palette.inkTertiary
                         )
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (uiState.isTeleprompterActive) palette.recColor else palette.accentSolid,
+                            color = if (uiState.isTeleprompterActive) palette.signalAccent else palette.accentSolid,
                             modifier = Modifier.bounceClick(onClick = onToggleTeleprompter)
                         ) {
                             Text(
                                 text = if (uiState.isTeleprompterActive) "Stop Scroll" else "Auto Scroll",
                                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = palette.onAccentSolid,
+                                color = if (uiState.isTeleprompterActive) Color.White else palette.onAccentSolid,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -1988,12 +2019,12 @@ private fun SongcraftBody(
                             sections.forEach { sec ->
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (uiState.isTeleprompterActive) palette.onAccentSolid.copy(alpha = 0.14f) else palette.card,
+                                    color = if (uiState.isTeleprompterActive) palette.onAccentSolid.copy(alpha = 0.14f) else palette.softSurface,
                                     border = if (uiState.isTeleprompterActive) null else BorderStroke(palette.borderWidthDp, palette.border)
                                 ) {
                                     Text(
                                         text = sec,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                        style = MonoMicroLabelStyle,
                                         color = if (uiState.isTeleprompterActive) palette.onAccentSolid else palette.inkPrimary,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                     )
@@ -2025,23 +2056,10 @@ private fun SongcraftBody(
             }
         }
 
-        FloatingThreeCircleDock(
-            destinations = listOf(
-                DockDestination(Icons.Rounded.EditNote, "Write"),
-                DockDestination(
-                    if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    if (isRecording) "Stop recording" else "Record"
-                ),
-                DockDestination(Icons.Rounded.GraphicEq, "Audio Lab")
-            ),
-            selectedIndex = if (isRecording) 1 else 2,
-            onSelect = { idx ->
-                when (idx) {
-                    0 -> onSwitchToWrite()
-                    1 -> onRecordTap()
-                    2 -> onSwitchToAudio()
-                }
-            },
+        // Single centered floating Record/Stop orb
+        FloatingRecordOrb(
+            isRecording = isRecording,
+            onClick = onRecordTap,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -2062,16 +2080,11 @@ private fun ChordSynthPadCard(
     val progressions = remember(songKey) { ChordSynthEngine.progressionsForKey(songKey) }
     val chords = listOf("Am", "F", "C", "G", "Dm", "Em", "D", "E")
 
-    Surface(
-        shape = RoundedCornerShape(palette.cardCornerDp),
-        color = palette.card,
-        border = BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = "CHORD SYNTH PAD · TAP TO HEAR",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                style = MonoMicroLabelStyle,
                 color = palette.inkTertiary
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -2263,7 +2276,11 @@ private fun TypographyCustomizerSheet(
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             LyricAlignChoice.entries.forEach { align ->
                 SmallControlPill(
                     label = "Align ${align.label}",
@@ -2272,12 +2289,17 @@ private fun TypographyCustomizerSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
-            SmallControlPill(
-                label = if (preferences.soundEffectsEnabled) "Sounds On" else "Sounds Off",
-                selected = preferences.soundEffectsEnabled,
-                onClick = onToggleSoundEffects,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(start = 4.dp)
+            ) {
+                Text("SFX", style = MonoMicroLabelStyle, color = palette.inkSecondary)
+                HardwareToggleSwitch(
+                    checked = preferences.soundEffectsEnabled,
+                    onToggle = onToggleSoundEffects
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -2386,21 +2408,23 @@ private fun ToolToggleChip(
     onClick: () -> Unit
 ) {
     val palette = LocalStudioPalette.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) palette.accentSolid else palette.card,
-        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier.bounceClick(onClick = onClick)
+    LiquidGlassSurface(
+        cornerRadius = 14.dp,
+        activeHighlight = selected,
+        onClick = onClick
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+            style = MonoMicroLabelStyle,
             color = if (selected) palette.onAccentSolid else palette.inkSecondary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
     }
 }
 
+/**
+ * Slim 1-row Liquid Glass quick audio dock above the keyboard in the Write tab.
+ */
 @Composable
 private fun MonochromeAudioDock(
     draft: Draft,
@@ -2424,225 +2448,115 @@ private fun MonochromeAudioDock(
     val palette = LocalStudioPalette.current
     val activeTake = draft.activeTake
     val hasClip = activeTake != null
-    val totalMs = when {
+    val displayMs = when {
         isRecording -> recordingState.elapsedMs
-        isActivePlayback && playbackState.durationMs > 0L -> playbackState.durationMs
+        isActivePlayback && playbackState.isPlaying -> playbackState.positionMs
+        isActivePlayback && playbackState.positionMs > 0L -> playbackState.positionMs
         else -> activeTake?.durationMs ?: 0L
     }
-    val currentMs = when {
-        isRecording -> recordingState.elapsedMs
-        isActivePlayback -> playbackState.positionMs
-        else -> 0L
-    }
-    val progress = when {
-        isRecording -> 1f
-        isActivePlayback -> playbackState.progress
-        else -> 0f
-    }
 
-    Surface(
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = palette.card,
-        border = BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier.fillMaxWidth()
+    LiquidGlassSurface(
+        cornerRadius = 26.dp,
+        elevated = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (draft.effectiveTakes.isNotEmpty() && !isRecording) {
-                TakeSelectorRow(
-                    takes = draft.effectiveTakes,
-                    activeTakeId = activeTake?.id,
-                    isRecording = false,
-                    onSelectTake = onSelectTake,
-                    onAddNewTakeTap = onAddNewTakeTap
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+            Box(contentAlignment = Alignment.Center) {
+                CelebrationRipple(triggerKey = celebrationTick)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.signalAccent,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .bounceClick(scaleDown = 0.94f, onClick = onRecordTap)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isRecording) "Stop recording" else "Record",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                isRecording -> "STOP"
+                                hasClip -> "TAKE +"
+                                else -> "REC"
+                            },
+                            style = MonoMicroLabelStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                }
             }
 
-            if (isRecording || hasClip) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isRecording) {
-                        PulseRecordOrb(isRecording = true)
-                        Spacer(modifier = Modifier.width(6.dp))
-                    } else if (isPlaying) {
-                        AnimatedEqualizerBars(isActive = true, color = palette.accentSolid)
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = formatClockDurationMs(currentMs),
-                        style = CompactTimerTextStyle,
-                        color = if (isRecording) palette.recColor else palette.inkPrimary
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    WaveformScrubber(
-                        samples = if (isRecording) recordingState.liveLevels else draft.effectiveWaveform,
-                        progress = progress,
-                        isRecording = isRecording,
-                        interactive = hasClip && !isRecording,
-                        onSeek = onSeekToFraction,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = if (isRecording) "REC" else formatClockDurationMs(totalMs),
-                        style = CompactTimerTextStyle,
-                        color = if (isRecording) palette.recColor else palette.inkTertiary
+            LiquidGlassSurface(
+                cornerRadius = 20.dp,
+                activeHighlight = isPlaying,
+                onClick = { if (hasClip && !isRecording) onPlayPauseTap() },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = when {
+                            !hasClip || isRecording -> palette.inkTertiary
+                            isPlaying -> palette.onAccentSolid
+                            else -> palette.inkPrimary
+                        },
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
-                val recBg by animateColorAsState(
-                    targetValue = if (isRecording) palette.recColor else palette.accentSolid,
-                    label = "recBg"
+                if (isRecording) {
+                    PulseRecordOrb(isRecording = true)
+                    Spacer(modifier = Modifier.width(6.dp))
+                } else if (isPlaying) {
+                    AnimatedEqualizerBars(isActive = true, color = palette.signalAccent)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(
+                    text = formatClockDurationMs(displayMs),
+                    style = MonoDataTextStyle.copy(fontSize = 14.sp),
+                    color = if (isRecording) palette.signalAccent else palette.inkPrimary
                 )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.weight(1.25f)
-                ) {
-                    CelebrationRipple(triggerKey = celebrationTick)
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = recBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .bounceClick(onClick = onRecordTap)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                contentDescription = if (isRecording) "Stop recording" else "Record",
-                                tint = palette.onAccentSolid,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = when {
-                                    isRecording -> "Stop"
-                                    hasClip -> "Re-take"
-                                    else -> "Record"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                                color = palette.onAccentSolid
-                            )
-                        }
-                    }
-                }
+            }
 
-                val playBg by animateColorAsState(
-                    targetValue = when {
-                        !hasClip || isRecording -> palette.warmSand
-                        isPlaying -> palette.accentSolid
-                        else -> palette.softSurface
-                    },
-                    label = "playBg"
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = playBg,
-                    border = if (hasClip && !isPlaying && !isRecording) BorderStroke(palette.borderWidthDp, palette.border) else null,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .bounceClick(enabled = hasClip && !isRecording, onClick = onPlayPauseTap)
+            if (draft.hasBackingTrack) {
+                LiquidGlassSurface(
+                    cornerRadius = 20.dp,
+                    activeHighlight = isBeatPlaying,
+                    onClick = onToggleBeat,
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = when {
-                                !hasClip || isRecording -> palette.inkTertiary
-                                isPlaying -> palette.onAccentSolid
-                                else -> palette.inkPrimary
-                            },
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-
-                if (draft.hasBackingTrack) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isBeatPlaying) palette.accentSolid else palette.softSurface,
-                        border = if (isBeatPlaying) null else BorderStroke(palette.borderWidthDp, palette.border),
-                        modifier = Modifier
-                            .size(44.dp)
-                            .bounceClick(onClick = onToggleBeat)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.LibraryMusic,
-                                contentDescription = "Toggle backing beat",
-                                tint = if (isBeatPlaying) palette.onAccentSolid else palette.inkPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = if (playbackState.isLooping) palette.accentSolid else palette.softSurface,
-                    border = if (playbackState.isLooping) null else BorderStroke(palette.borderWidthDp, palette.border),
-                    modifier = Modifier
-                        .size(44.dp)
-                        .bounceClick(enabled = hasClip && !isRecording, onClick = onToggleLoop)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Repeat,
-                            contentDescription = "Loop",
-                            tint = when {
-                                !hasClip || isRecording -> palette.inkTertiary
-                                playbackState.isLooping -> palette.onAccentSolid
-                                else -> palette.inkPrimary
-                            },
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = "Toggle backing beat",
+                            tint = if (isBeatPlaying) palette.onAccentSolid else palette.inkPrimary,
                             modifier = Modifier.size(18.dp)
                         )
-                    }
-                }
-
-                if (hasClip && !isRecording) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = palette.softSurface,
-                        border = BorderStroke(palette.borderWidthDp, palette.border),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .bounceClick(onClick = onCycleSpeed)
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                            Text("${playbackState.playbackSpeed}x", style = CompactTimerTextStyle, color = palette.inkPrimary)
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = palette.softSurface,
-                        border = BorderStroke(palette.borderWidthDp, palette.border),
-                        modifier = Modifier
-                            .size(44.dp)
-                            .bounceClick(onClick = onDeleteAudioTap)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete take", tint = palette.inkSecondary, modifier = Modifier.size(18.dp))
-                        }
                     }
                 }
             }
@@ -2714,12 +2628,7 @@ private fun MetronomeCard(
     onToggleMetronome: () -> Unit
 ) {
     val palette = LocalStudioPalette.current
-    Surface(
-        shape = RoundedCornerShape(palette.cardCornerDp),
-        color = palette.card,
-        border = BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2729,18 +2638,18 @@ private fun MetronomeCard(
                 Column {
                     Text(
                         text = "METRONOME & TEMPO",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                        style = MonoMicroLabelStyle,
                         color = palette.inkTertiary
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = "$bpm",
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 26.sp, fontFeatureSettings = "tnum"),
+                            style = TabularTimerTextStyle.copy(fontSize = 26.sp),
                             color = palette.inkPrimary
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("BPM", style = MaterialTheme.typography.labelMedium, color = palette.inkSecondary, modifier = Modifier.padding(bottom = 4.dp))
+                        Text("BPM", style = MonoMicroLabelStyle, color = palette.inkSecondary, modifier = Modifier.padding(bottom = 4.dp))
                     }
                 }
 
@@ -2749,17 +2658,20 @@ private fun MetronomeCard(
                         val isActiveBeat = metronomeState.isRunning && metronomeState.currentBeat == beat
                         val dotScale by animateFloatAsState(
                             targetValue = if (isActiveBeat) 1.35f else 1f,
-                            animationSpec = spring(stiffness = Spring.StiffnessHigh),
+                            animationSpec = StudioMotion.MorphSpring,
                             label = "beat$beat"
                         )
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .scale(dotScale)
+                                .graphicsLayer {
+                                    scaleX = dotScale
+                                    scaleY = dotScale
+                                }
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        isActiveBeat && beat == 1 -> palette.recColor
+                                        isActiveBeat && beat == 1 -> palette.signalAccent
                                         isActiveBeat -> palette.accentSolid
                                         else -> palette.warmSand
                                     }
@@ -2855,20 +2767,18 @@ private fun SmallControlPill(
     isDestructive: Boolean = false
 ) {
     val palette = LocalStudioPalette.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) palette.accentSolid else palette.card,
-        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
-        modifier = modifier
-            .height(34.dp)
-            .bounceClick(onClick = onClick)
+    LiquidGlassSurface(
+        cornerRadius = 14.dp,
+        activeHighlight = selected && !isDestructive,
+        onClick = onClick,
+        modifier = modifier.height(34.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                style = MonoMicroLabelStyle.copy(fontSize = 10.sp),
                 color = when {
-                    isDestructive -> palette.recColor
+                    isDestructive -> palette.signalAccent
                     selected -> palette.onAccentSolid
                     else -> palette.inkPrimary
                 },
@@ -2950,6 +2860,7 @@ private fun EditorAudioLabPreview() {
             onCycleSpeed = {},
             onToggleTrimMode = {},
             onTrimRangeChange = { _, _ -> },
+            onPreviewTrim = {},
             onApplyTrim = {},
             onApplyCutMiddle = {},
             onSelectFxPreset = {},

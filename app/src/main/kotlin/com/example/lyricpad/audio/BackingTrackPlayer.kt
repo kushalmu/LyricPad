@@ -45,6 +45,38 @@ class BackingTrackPlayer(
         startBeat(draftId, fileName, volume)
     }
 
+    fun playSyncedBeatIfEnabled(draftId: String, fileName: String?, volume: Float, positionMs: Long = 0L) {
+        if (fileName.isNullOrBlank() || !_state.value.syncWithRecord) return
+        val current = _state.value
+        val existing = player
+        if (current.activeDraftId == draftId && loadedFile == fileName && existing != null) {
+            runCatching {
+                val dur = existing.duration.toLong().coerceAtLeast(1L)
+                existing.seekTo((positionMs % dur).toInt().coerceAtLeast(0))
+                existing.setVolume(volume.coerceIn(0f, 1f), volume.coerceIn(0f, 1f))
+                if (!existing.isPlaying) existing.start()
+                _state.value = _state.value.copy(isPlaying = true, volume = volume.coerceIn(0f, 1f))
+            }
+        } else {
+            startBeat(draftId, fileName, volume, initialPositionMs = positionMs)
+        }
+    }
+
+    fun pauseBeatIfSynced() {
+        if (_state.value.syncWithRecord && _state.value.isPlaying) {
+            pause()
+        }
+    }
+
+    fun seekBeatIfPlaying(positionMs: Long) {
+        val existing = player ?: return
+        if (!_state.value.syncWithRecord || !_state.value.isPlaying) return
+        runCatching {
+            val dur = existing.duration.toLong().coerceAtLeast(1L)
+            existing.seekTo((positionMs % dur).toInt().coerceAtLeast(0))
+        }
+    }
+
     fun toggleSyncWithRecord() {
         _state.value = _state.value.copy(syncWithRecord = !_state.value.syncWithRecord)
     }
@@ -72,7 +104,7 @@ class BackingTrackPlayer(
         )
     }
 
-    private fun startBeat(draftId: String, fileName: String, volume: Float) {
+    private fun startBeat(draftId: String, fileName: String, volume: Float, initialPositionMs: Long = 0L) {
         stop()
         val file = audioFileStore.getAudioFile(fileName)
         if (!file.exists()) return
@@ -89,6 +121,10 @@ class BackingTrackPlayer(
             mp.isLooping = true
             mp.setVolume(clampedVol, clampedVol)
             mp.prepare()
+            if (initialPositionMs > 0L) {
+                val dur = mp.duration.toLong().coerceAtLeast(1L)
+                mp.seekTo((initialPositionMs % dur).toInt().coerceAtLeast(0))
+            }
             mp.start()
             player = mp
             loadedFile = fileName
