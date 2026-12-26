@@ -5,9 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.data.model.AudioFxPreset
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.SyncState
+import com.example.lyricpad.data.model.decodeMarkers
 import com.example.lyricpad.data.model.decodeTakesJson
+import com.example.lyricpad.data.model.encodeMarkers
 import com.example.lyricpad.data.model.encodeTakesJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -118,6 +121,16 @@ class CloudVaultManager(
                         }
                     }
                 }
+                val beat = draft.backingFileName
+                if (!beat.isNullOrBlank() && writtenAudio.add(beat)) {
+                    val beatFile = audioFileStore.getAudioFile(beat)
+                    if (beatFile.exists()) {
+                        audioBytes += beatFile.length()
+                        zip.putNextEntry(ZipEntry("$ENTRY_AUDIO_DIR$beat"))
+                        FileInputStream(beatFile).use { fis -> fis.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
             }
         }
         return VaultStats(draftCount = drafts.size, takeCount = takeCount, totalAudioBytes = audioBytes)
@@ -137,8 +150,15 @@ class CloudVaultManager(
                         }
                         entry.name.startsWith(ENTRY_AUDIO_DIR) -> {
                             val fileName = entry.name.removePrefix(ENTRY_AUDIO_DIR).substringAfterLast('/')
-                            if (fileName.isNotBlank() && fileName.endsWith(".m4a")) {
-                                val dest = audioFileStore.getAudioFile(fileName)
+                            if (fileName.isNotBlank()) {
+                                val dest = if (fileName.startsWith("beat_")) {
+                                    audioFileStore.getAudioFile(fileName).let {
+                                        if (it.parentFile?.name == "backing") it
+                                        else File(context.filesDir, "backing/$fileName")
+                                    }
+                                } else {
+                                    audioFileStore.getRecordingDestination(fileName)
+                                }
                                 dest.parentFile?.mkdirs()
                                 FileOutputStream(dest).use { fos -> zip.copyTo(fos) }
                                 audioRestored++
@@ -186,7 +206,12 @@ class CloudVaultManager(
                     d.capo.toString(),
                     if (d.isPinned) "1" else "0",
                     d.createdAt.toString(),
-                    d.updatedAt.toString()
+                    d.updatedAt.toString(),
+                    escapeField(d.backingFileName.orEmpty()),
+                    escapeField(d.backingDisplayName.orEmpty()),
+                    d.backingVolume.toString(),
+                    escapeField(encodeMarkers(d.markers)),
+                    d.fxPreset.name
                 ).joinToString(FIELD_SEP)
             }
 
@@ -202,6 +227,13 @@ class CloudVaultManager(
                     val takes = decodeTakesJson(unescapeField(cols[4]))
                     val activeTakeId = cols[3].ifBlank { takes.lastOrNull()?.id }
                     val activeTake = takes.firstOrNull { it.id == activeTakeId } ?: takes.lastOrNull()
+                    val backingFile = cols.getOrNull(11)?.let(::unescapeField)?.ifBlank { null }
+                    val backingName = cols.getOrNull(12)?.let(::unescapeField)?.ifBlank { null }
+                    val backingVol = cols.getOrNull(13)?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 0.65f
+                    val markers = cols.getOrNull(14)?.let { decodeMarkers(unescapeField(it)) }.orEmpty()
+                    val fx = cols.getOrNull(15)?.let { name ->
+                        runCatching { AudioFxPreset.valueOf(name) }.getOrDefault(AudioFxPreset.RAW)
+                    } ?: AudioFxPreset.RAW
                     Draft(
                         id = id,
                         title = unescapeField(cols[1]),
@@ -211,6 +243,11 @@ class CloudVaultManager(
                         waveformSamples = activeTake?.waveformSamples.orEmpty(),
                         takes = takes,
                         activeTakeId = activeTake?.id,
+                        backingFileName = backingFile,
+                        backingDisplayName = backingName,
+                        backingVolume = backingVol,
+                        markers = markers,
+                        fxPreset = fx,
                         bpm = cols[5].toIntOrNull()?.coerceIn(40, 240) ?: 96,
                         songKey = cols[6].ifBlank { "Am" },
                         capo = cols[7].toIntOrNull()?.coerceIn(0, 12) ?: 0,

@@ -1,6 +1,8 @@
 package com.example.lyricpad.data
 
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.data.model.AudioFxPreset
+import com.example.lyricpad.data.model.AudioMarker
 import com.example.lyricpad.data.model.AudioTake
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
@@ -35,7 +37,7 @@ class DraftRepository(
                 }
                 val filtered = when (filter) {
                     DraftFilter.ALL -> base
-                    DraftFilter.WITH_AUDIO -> base.filter { it.hasAudio }
+                    DraftFilter.WITH_AUDIO -> base.filter { it.hasAudio || it.hasBackingTrack }
                     DraftFilter.PINNED -> base.filter { it.isPinned }
                 }
                 emit(filtered)
@@ -60,7 +62,10 @@ class DraftRepository(
         lyrics: String,
         bpm: Int = draft.bpm,
         songKey: String = draft.songKey,
-        capo: Int = draft.capo
+        capo: Int = draft.capo,
+        fxPreset: AudioFxPreset = draft.fxPreset,
+        markers: List<AudioMarker> = draft.markers,
+        backingVolume: Float = draft.backingVolume
     ): Draft = withContext(ioDispatcher) {
         val now = clock()
         val updated = draft.copy(
@@ -69,6 +74,9 @@ class DraftRepository(
             bpm = bpm.coerceIn(40, 240),
             songKey = songKey.ifBlank { "Am" },
             capo = capo.coerceIn(0, 12),
+            fxPreset = fxPreset,
+            markers = markers,
+            backingVolume = backingVolume.coerceIn(0f, 1f),
             updatedAt = now,
             syncState = SyncState.DIRTY
         )
@@ -152,6 +160,44 @@ class DraftRepository(
         updated
     }
 
+    suspend fun attachBackingTrack(
+        draft: Draft,
+        backingFileName: String,
+        displayName: String
+    ): Draft = withContext(ioDispatcher) {
+        val prev = draft.backingFileName
+        val updated = draft.copy(
+            backingFileName = backingFileName,
+            backingDisplayName = displayName,
+            updatedAt = clock(),
+            syncState = SyncState.DIRTY
+        )
+        store.upsertDraft(updated)
+        if (!prev.isNullOrBlank() && prev != backingFileName) {
+            audioFileStore?.deleteAudioFile(prev)
+        }
+        notifyChanged()
+        updated
+    }
+
+    suspend fun removeBackingTrack(draft: Draft): Draft = withContext(ioDispatcher) {
+        val prev = draft.backingFileName
+        val updated = draft.copy(
+            backingFileName = null,
+            backingDisplayName = null,
+            updatedAt = clock(),
+            syncState = SyncState.DIRTY
+        )
+        if (updated.isMeaningfullyEmpty()) {
+            store.deleteDraftPermanently(updated.id)
+        } else {
+            store.upsertDraft(updated)
+        }
+        audioFileStore?.deleteAudioFile(prev)
+        notifyChanged()
+        updated
+    }
+
     suspend fun selectActiveTake(draft: Draft, takeId: String): Draft = withContext(ioDispatcher) {
         val selected = draft.effectiveTakes.firstOrNull { it.id == takeId } ?: return@withContext draft
         val updated = draft.copy(
@@ -211,6 +257,7 @@ class DraftRepository(
         existing?.effectiveTakes?.forEach { take ->
             audioFileStore?.deleteAudioFile(take.fileName)
         }
+        existing?.backingFileName?.let { audioFileStore?.deleteAudioFile(it) }
         notifyChanged()
     }
 

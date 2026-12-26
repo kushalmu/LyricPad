@@ -1,5 +1,6 @@
 package com.example.lyricpad.audio
 
+import com.example.lyricpad.data.model.AudioFxPreset
 import kotlinx.coroutines.flow.StateFlow
 
 interface AudioRecorderController {
@@ -14,7 +15,9 @@ interface AudioPlayerController {
     fun togglePlayPause(draftId: String, audioFileName: String, fallbackDurationMs: Long = 0L)
     fun toggleLoop()
     fun cyclePlaybackSpeed()
+    fun setFxPreset(preset: AudioFxPreset)
     fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long = 0L)
+    fun seekToMs(positionMs: Long, draftId: String, audioFileName: String, fallbackDurationMs: Long = 0L)
     fun stopIfDraft(draftId: String)
     fun pause()
     fun stop()

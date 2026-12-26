@@ -3,6 +3,7 @@ package com.example.lyricpad.data.local
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.example.lyricpad.data.model.AudioFxPreset
 import com.example.lyricpad.data.model.SyncState
 
 class LyricPadDatabaseHelper(context: Context) :
@@ -20,6 +21,11 @@ class LyricPadDatabaseHelper(context: Context) :
                 $COL_WAVEFORM TEXT NOT NULL DEFAULT '',
                 $COL_TAKES_JSON TEXT NOT NULL DEFAULT '',
                 $COL_ACTIVE_TAKE_ID TEXT,
+                $COL_BACKING_FILE_NAME TEXT,
+                $COL_BACKING_DISPLAY_NAME TEXT,
+                $COL_BACKING_VOLUME REAL NOT NULL DEFAULT 0.65,
+                $COL_MARKERS_JSON TEXT NOT NULL DEFAULT '',
+                $COL_FX_PRESET TEXT NOT NULL DEFAULT '${AudioFxPreset.RAW.name}',
                 $COL_BPM INTEGER NOT NULL DEFAULT 96,
                 $COL_SONG_KEY TEXT NOT NULL DEFAULT 'Am',
                 $COL_CAPO INTEGER NOT NULL DEFAULT 0,
@@ -43,24 +49,13 @@ class LyricPadDatabaseHelper(context: Context) :
             runCatching { db.execSQL("DROP TRIGGER IF EXISTS drafts_ad") }
             runCatching { db.execSQL("DROP TRIGGER IF EXISTS drafts_au") }
             runCatching { db.execSQL("DROP TABLE IF EXISTS drafts_fts") }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_TAKES_JSON TEXT NOT NULL DEFAULT ''")
-            }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_ACTIVE_TAKE_ID TEXT")
-            }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_BPM INTEGER NOT NULL DEFAULT 96")
-            }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_TAKES_JSON TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_ACTIVE_TAKE_ID TEXT") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_BPM INTEGER NOT NULL DEFAULT 96") }
         }
         if (oldVersion < 3) {
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_SONG_KEY TEXT NOT NULL DEFAULT 'Am'")
-            }
-            runCatching {
-                db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_CAPO INTEGER NOT NULL DEFAULT 0")
-            }
-            // Remove untouched v1/v2 demo seed drafts if present so home stays clean
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_SONG_KEY TEXT NOT NULL DEFAULT 'Am'") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_CAPO INTEGER NOT NULL DEFAULT 0") }
             runCatching {
                 db.delete(
                     TABLE_DRAFTS,
@@ -69,11 +64,18 @@ class LyricPadDatabaseHelper(context: Context) :
                 )
             }
         }
+        if (oldVersion < 4) {
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_BACKING_FILE_NAME TEXT") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_BACKING_DISPLAY_NAME TEXT") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_BACKING_VOLUME REAL NOT NULL DEFAULT 0.65") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_MARKERS_JSON TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_DRAFTS ADD COLUMN $COL_FX_PRESET TEXT NOT NULL DEFAULT '${AudioFxPreset.RAW.name}'") }
+        }
     }
 
     companion object {
         const val DATABASE_NAME = "lyricpad.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         const val TABLE_DRAFTS = "drafts"
 
@@ -85,6 +87,11 @@ class LyricPadDatabaseHelper(context: Context) :
         const val COL_WAVEFORM = "waveform"
         const val COL_TAKES_JSON = "takes_json"
         const val COL_ACTIVE_TAKE_ID = "active_take_id"
+        const val COL_BACKING_FILE_NAME = "backing_file_name"
+        const val COL_BACKING_DISPLAY_NAME = "backing_display_name"
+        const val COL_BACKING_VOLUME = "backing_volume"
+        const val COL_MARKERS_JSON = "markers_json"
+        const val COL_FX_PRESET = "fx_preset"
         const val COL_BPM = "bpm"
         const val COL_SONG_KEY = "song_key"
         const val COL_CAPO = "capo"

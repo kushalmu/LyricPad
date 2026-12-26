@@ -1,12 +1,17 @@
 package com.example.lyricpad.data
 
+import com.example.lyricpad.audio.AudioEditorEngine
 import com.example.lyricpad.audio.ChordSynthEngine
 import com.example.lyricpad.audio.MetronomeEngine
+import com.example.lyricpad.data.model.AudioFxPreset
+import com.example.lyricpad.data.model.AudioMarker
 import com.example.lyricpad.data.model.AudioTake
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
+import com.example.lyricpad.data.model.decodeMarkers
 import com.example.lyricpad.data.model.decodeTakesJson
 import com.example.lyricpad.data.model.decodeWaveform
+import com.example.lyricpad.data.model.encodeMarkers
 import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 import com.example.lyricpad.data.model.formatClockDurationMs
@@ -177,6 +182,34 @@ class DraftRepositoryTest {
             val p = paletteForTheme(style)
             assertEquals(style, p.style)
         }
+    }
+
+    @Test
+    fun audioTrimMathMarkersAndBackingTrack_workCleanly() = runTest {
+        val (sMs, eMs) = AudioEditorEngine.computeTrimBounds(20_000L, 0.25f, 0.75f)
+        assertEquals(5_000L, sMs)
+        assertEquals(15_000L, eMs)
+
+        val trimmedWave = AudioEditorEngine.sliceWaveformForTrim(listOf(10, 20, 80, 90, 30, 40), 0.25f, 0.75f, targetBars = 10)
+        assertEquals(10, trimmedWave.size)
+        val cutWave = AudioEditorEngine.sliceWaveformForCut(listOf(10, 20, 80, 90, 30, 40), 0.3f, 0.7f, targetBars = 10)
+        assertEquals(10, cutWave.size)
+
+        val markers = listOf(
+            AudioMarker(id = "m1", positionMs = 4_000L, label = "Hook"),
+            AudioMarker(id = "m2", positionMs = 12_000L, label = "Bridge")
+        )
+        val decodedMarkers = decodeMarkers(encodeMarkers(markers))
+        assertEquals(2, decodedMarkers.size)
+        assertEquals("Hook", decodedMarkers.first().label)
+
+        val store = InMemoryDraftStore()
+        val repo = DraftRepository(store = store, ioDispatcher = Dispatchers.Unconfined)
+        val base = repo.saveTextDraft(Draft(id = "beat-1"), "Track", "Lines", fxPreset = AudioFxPreset.WARM)
+        val withBeat = repo.attachBackingTrack(base, "beat_1.mp3", "trap_96.mp3")
+        assertTrue(withBeat.hasBackingTrack)
+        assertEquals("trap_96.mp3", withBeat.backingDisplayName)
+        assertEquals(AudioFxPreset.WARM, withBeat.fxPreset)
     }
 }
 

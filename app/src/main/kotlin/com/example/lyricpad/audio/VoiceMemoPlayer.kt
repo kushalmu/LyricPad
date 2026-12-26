@@ -6,6 +6,10 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.PresetReverb
+import com.example.lyricpad.data.model.AudioFxPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +30,7 @@ data class PlaybackState(
     val durationMs: Long = 0L,
     val isLooping: Boolean = false,
     val playbackSpeed: Float = 1.0f,
+    val fxPreset: AudioFxPreset = AudioFxPreset.RAW,
     val errorMessage: String? = null
 ) {
     val progress: Float
@@ -43,6 +48,9 @@ class VoiceMemoPlayer(
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private var mediaPlayer: MediaPlayer? = null
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var presetReverb: PresetReverb? = null
     private var loadedFileName: String? = null
     private var progressJob: Job? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -66,6 +74,7 @@ class VoiceMemoPlayer(
             _state.value = PlaybackState(
                 isLooping = current.isLooping,
                 playbackSpeed = current.playbackSpeed,
+                fxPreset = current.fxPreset,
                 errorMessage = "Audio file not found on device"
             )
             return
@@ -99,6 +108,11 @@ class VoiceMemoPlayer(
         _state.value = _state.value.copy(playbackSpeed = nextSpeed)
     }
 
+    override fun setFxPreset(preset: AudioFxPreset) {
+        _state.value = _state.value.copy(fxPreset = preset)
+        applyFxToActiveSession(preset)
+    }
+
     override fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
         val clamped = fraction.coerceIn(0f, 1f)
         val player = mediaPlayer
@@ -123,6 +137,12 @@ class VoiceMemoPlayer(
         }
     }
 
+    override fun seekToMs(positionMs: Long, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
+        val total = _state.value.durationMs.takeIf { it > 0L } ?: fallbackDurationMs.coerceAtLeast(1L)
+        val fraction = (positionMs.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        seekToFraction(fraction, draftId, audioFileName, fallbackDurationMs)
+    }
+
     override fun stopIfDraft(draftId: String) {
         if (_state.value.activeDraftId == draftId) {
             stop()
@@ -144,12 +164,14 @@ class VoiceMemoPlayer(
     override fun stop() {
         progressJob?.cancel()
         progressJob = null
+        releaseEffects()
         releasePlayer()
         abandonAudioFocus()
         loadedFileName = null
         _state.value = PlaybackState(
             isLooping = _state.value.isLooping,
-            playbackSpeed = _state.value.playbackSpeed
+            playbackSpeed = _state.value.playbackSpeed,
+            fxPreset = _state.value.fxPreset
         )
     }
 
@@ -179,10 +201,12 @@ class VoiceMemoPlayer(
         autoStart: Boolean = true
     ) {
         progressJob?.cancel()
+        releaseEffects()
         releasePlayer()
 
         val keepLooping = _state.value.isLooping
         val keepSpeed = _state.value.playbackSpeed
+        val keepFx = _state.value.fxPreset
         val player = MediaPlayer()
         try {
             player.setAudioAttributes(
@@ -215,6 +239,7 @@ class VoiceMemoPlayer(
 
             mediaPlayer = player
             loadedFileName = audioFileName
+            attachEffects(player.audioSessionId, keepFx)
 
             if (autoStart) {
                 requestAudioFocus()
@@ -227,7 +252,8 @@ class VoiceMemoPlayer(
                     positionMs = startPosMs.toLong(),
                     durationMs = totalMs,
                     isLooping = keepLooping,
-                    playbackSpeed = keepSpeed
+                    playbackSpeed = keepSpeed,
+                    fxPreset = keepFx
                 )
                 startProgressTicker()
             } else {
@@ -238,7 +264,8 @@ class VoiceMemoPlayer(
                     positionMs = startPosMs.toLong(),
                     durationMs = totalMs,
                     isLooping = keepLooping,
-                    playbackSpeed = keepSpeed
+                    playbackSpeed = keepSpeed,
+                    fxPreset = keepFx
                 )
             }
         } catch (e: Exception) {
@@ -248,9 +275,110 @@ class VoiceMemoPlayer(
             _state.value = PlaybackState(
                 isLooping = keepLooping,
                 playbackSpeed = keepSpeed,
+                fxPreset = keepFx,
                 errorMessage = e.localizedMessage ?: "Unable to play audio clip"
             )
         }
+    }
+
+    private fun attachEffects(sessionId: Int, preset: AudioFxPreset) {
+        runCatching {
+            equalizer = Equalizer(0, sessionId).apply { enabled = preset != AudioFxPreset.RAW }
+        }
+        runCatching {
+            bassBoost = BassBoost(0, sessionId).apply { enabled = false }
+        }
+        runCatching {
+            presetReverb = PresetReverb(0, sessionId).apply { enabled = false }
+        }
+        applyFxToActiveSession(preset)
+    }
+
+    private fun applyFxToActiveSession(preset: AudioFxPreset) {
+        val eq = equalizer
+        val bass = bassBoost
+        val reverb = presetReverb
+
+        runCatching {
+            when (preset) {
+                AudioFxPreset.RAW -> {
+                    eq?.enabled = false
+                    bass?.enabled = false
+                    reverb?.enabled = false
+                }
+                AudioFxPreset.WARM -> {
+                    eq?.let {
+                        it.enabled = true
+                        val range = it.bandLevelRange
+                        val low = (range[1] * 0.45f).toInt().toShort()
+                        val high = (range[0] * 0.25f).toInt().toShort()
+                        val bands = it.numberOfBands.toInt()
+                        for (b in 0 until bands) {
+                            val level = if (b < bands / 2) low else high
+                            it.setBandLevel(b.toShort(), level)
+                        }
+                    }
+                    bass?.let {
+                        it.enabled = true
+                        it.setStrength(450)
+                    }
+                    reverb?.let {
+                        it.enabled = true
+                        it.preset = PresetReverb.PRESET_SMALLROOM
+                    }
+                }
+                AudioFxPreset.CRISP -> {
+                    eq?.let {
+                        it.enabled = true
+                        val range = it.bandLevelRange
+                        val cut = (range[0] * 0.25f).toInt().toShort()
+                        val boost = (range[1] * 0.65f).toInt().toShort()
+                        val bands = it.numberOfBands.toInt()
+                        for (b in 0 until bands) {
+                            val level = if (b == 0) cut else if (b >= bands / 2) boost else 0.toShort()
+                            it.setBandLevel(b.toShort(), level)
+                        }
+                    }
+                    bass?.enabled = false
+                    reverb?.let {
+                        it.enabled = true
+                        it.preset = PresetReverb.PRESET_PLATE
+                    }
+                }
+                AudioFxPreset.LOFI -> {
+                    eq?.let {
+                        it.enabled = true
+                        val range = it.bandLevelRange
+                        val cut = (range[0] * 0.75f).toInt().toShort()
+                        val mid = (range[1] * 0.40f).toInt().toShort()
+                        val bands = it.numberOfBands.toInt()
+                        for (b in 0 until bands) {
+                            val level = if (b == 0 || b == bands - 1) cut else mid
+                            it.setBandLevel(b.toShort(), level)
+                        }
+                    }
+                    bass?.enabled = false
+                    reverb?.enabled = false
+                }
+                AudioFxPreset.HALL -> {
+                    eq?.enabled = false
+                    bass?.enabled = false
+                    reverb?.let {
+                        it.enabled = true
+                        it.preset = PresetReverb.PRESET_LARGEHALL
+                    }
+                }
+            }
+        }
+    }
+
+    private fun releaseEffects() {
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        runCatching { presetReverb?.release() }
+        equalizer = null
+        bassBoost = null
+        presetReverb = null
     }
 
     private fun startProgressTicker() {

@@ -1,7 +1,9 @@
 package com.example.lyricpad
 
 import android.app.Application
+import com.example.lyricpad.audio.AudioEditorEngine
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.audio.BackingTrackPlayer
 import com.example.lyricpad.audio.ChordSynthEngine
 import com.example.lyricpad.audio.MetronomeEngine
 import com.example.lyricpad.audio.SoundEffectsEngine
@@ -36,6 +38,8 @@ class AppContainer(application: Application) {
     )
     val voiceMemoRecorder = VoiceMemoRecorder(application, audioFileStore)
     val voiceMemoPlayer = VoiceMemoPlayer(application, audioFileStore)
+    val backingTrackPlayer = BackingTrackPlayer(audioFileStore)
+    val audioEditorEngine = AudioEditorEngine(audioFileStore)
     val metronomeEngine = MetronomeEngine()
     val chordSynthEngine = ChordSynthEngine()
 }

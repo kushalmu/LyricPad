@@ -1,15 +1,31 @@
 package com.example.lyricpad.audio
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
-class AudioFileStore(context: Context) {
+class AudioFileStore(private val context: Context) {
     private val recordingsDir: File = File(context.filesDir, "recordings").apply {
         if (!exists()) mkdirs()
     }
 
-    fun getAudioFile(fileName: String): File = File(recordingsDir, fileName)
+    private val backingDir: File = File(context.filesDir, "backing").apply {
+        if (!exists()) mkdirs()
+    }
+
+    fun getAudioFile(fileName: String): File {
+        val inBacking = File(backingDir, fileName)
+        if (inBacking.exists()) return inBacking
+        return File(recordingsDir, fileName)
+    }
+
+    fun getRecordingDestination(fileName: String): File {
+        if (!recordingsDir.exists()) recordingsDir.mkdirs()
+        return File(recordingsDir, fileName)
+    }
 
     fun createPendingTempFile(): File {
         if (!recordingsDir.exists()) recordingsDir.mkdirs()
@@ -35,22 +51,55 @@ class AudioFileStore(context: Context) {
         }
     }
 
+    fun importBackingTrackFromUri(draftId: String, uri: Uri): Pair<String, String>? {
+        if (!backingDir.exists()) backingDir.mkdirs()
+        val displayName = resolveDisplayName(uri) ?: "Backing Beat"
+        val ext = displayName.substringAfterLast('.', "mp3").lowercase().take(5).ifBlank { "mp3" }
+        val fileName = "beat_${draftId}_${System.currentTimeMillis()}.$ext"
+        val dest = File(backingDir, fileName)
+
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (dest.length() == 0L) {
+                dest.delete()
+                return null
+            }
+            fileName to displayName
+        }.getOrNull()
+    }
+
     fun deleteAudioFile(fileName: String?) {
         if (fileName.isNullOrBlank()) return
-        val file = File(recordingsDir, fileName)
-        if (file.exists()) {
-            file.delete()
-        }
+        val recFile = File(recordingsDir, fileName)
+        if (recFile.exists()) recFile.delete()
+        val beatFile = File(backingDir, fileName)
+        if (beatFile.exists()) beatFile.delete()
     }
 
     fun cleanupOrphanedFiles(referencedAudioFiles: Set<String>) {
-        val files = recordingsDir.listFiles() ?: return
-        for (file in files) {
+        recordingsDir.listFiles()?.forEach { file ->
             val isTemp = file.name.endsWith(".tmp")
             val isOrphanedAudio = file.name.endsWith(".m4a") && file.name !in referencedAudioFiles
             if (isTemp || isOrphanedAudio) {
                 file.delete()
             }
         }
+        backingDir.listFiles()?.forEach { file ->
+            if (file.name !in referencedAudioFiles) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
     }
 }

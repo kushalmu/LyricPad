@@ -17,6 +17,20 @@ enum class SyncState {
     SYNCED
 }
 
+enum class AudioFxPreset(val label: String, val tag: String) {
+    RAW("Raw", "Clean"),
+    WARM("Warm", "Analog"),
+    CRISP("Crisp", "Vocal"),
+    LOFI("Lo-Fi", "Tape"),
+    HALL("Hall", "Space")
+}
+
+data class AudioMarker(
+    val id: String = UUID.randomUUID().toString(),
+    val positionMs: Long,
+    val label: String
+)
+
 data class AudioTake(
     val id: String = UUID.randomUUID().toString(),
     val fileName: String,
@@ -34,6 +48,11 @@ data class Draft(
     val waveformSamples: List<Int> = emptyList(),
     val takes: List<AudioTake> = emptyList(),
     val activeTakeId: String? = null,
+    val backingFileName: String? = null,
+    val backingDisplayName: String? = null,
+    val backingVolume: Float = 0.65f,
+    val markers: List<AudioMarker> = emptyList(),
+    val fxPreset: AudioFxPreset = AudioFxPreset.RAW,
     val bpm: Int = 96,
     val songKey: String = "Am",
     val capo: Int = 0,
@@ -68,6 +87,9 @@ data class Draft(
     val hasAudio: Boolean
         get() = activeTake != null
 
+    val hasBackingTrack: Boolean
+        get() = !backingFileName.isNullOrBlank()
+
     val effectiveAudioFileName: String?
         get() = activeTake?.fileName
 
@@ -78,7 +100,7 @@ data class Draft(
         get() = activeTake?.waveformSamples.orEmpty()
 
     fun isMeaningfullyEmpty(): Boolean =
-        title.isBlank() && lyrics.isBlank() && !hasAudio
+        title.isBlank() && lyrics.isBlank() && !hasAudio && !hasBackingTrack
 
     fun displayTitle(locale: Locale = Locale.getDefault()): String {
         val trimmedTitle = title.trim()
@@ -123,6 +145,14 @@ data class Draft(
 
     fun estimatedSingSeconds(): Int =
         ((wordCount() / 2.2f).toInt()).coerceAtLeast(if (wordCount() > 0) 5 else 0)
+
+    fun sectionHeaders(): List<String> =
+        lyrics.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("[") && it.endsWith("]") && it.length > 2 }
+            .map { it.removeSurrounding("[", "]") }
+            .distinct()
+            .toList()
 }
 
 fun formatDurationMs(durationMs: Long): String {
@@ -176,5 +206,32 @@ fun decodeTakesJson(raw: String?): List<AudioTake> {
                 createdAt = parts.getOrNull(4)?.toLongOrNull() ?: System.currentTimeMillis()
             )
         }
+        .toList()
+}
+
+fun encodeMarkers(markers: List<AudioMarker>): String {
+    if (markers.isEmpty()) return ""
+    return markers.joinToString("\n") { m ->
+        val safeId = m.id.replace("|", "_").replace("\n", "")
+        val safeLabel = m.label.replace("|", " ").replace("\n", " ")
+        "$safeId|${m.positionMs}|$safeLabel"
+    }
+}
+
+fun decodeMarkers(raw: String?): List<AudioMarker> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size < 3) return@mapNotNull null
+            AudioMarker(
+                id = parts[0].ifBlank { UUID.randomUUID().toString() },
+                positionMs = parts[1].toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+                label = parts[2].ifBlank { "Mark" }
+            )
+        }
+        .sortedBy { it.positionMs }
         .toList()
 }

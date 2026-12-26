@@ -7,6 +7,7 @@ import com.example.lyricpad.audio.RecordedTake
 import com.example.lyricpad.audio.RecordingState
 import com.example.lyricpad.data.DraftRepository
 import com.example.lyricpad.data.InMemoryDraftStore
+import com.example.lyricpad.data.model.AudioFxPreset
 import com.example.lyricpad.data.model.Draft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -171,6 +172,8 @@ class EditorViewModelTest {
         vm.onAdjustCapo(2)
         vm.onToggleRhymes()
         vm.onToggleSyllables()
+        vm.onSelectFxPreset(AudioFxPreset.CRISP)
+        vm.onTabChange(EditorTab.AUDIO)
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.canUndo)
@@ -178,6 +181,8 @@ class EditorViewModelTest {
         assertTrue(vm.uiState.value.lyrics.contains("[Am]"))
         assertEquals("Em", vm.uiState.value.songKey)
         assertEquals(2, vm.uiState.value.capo)
+        assertEquals(AudioFxPreset.CRISP, vm.uiState.value.fxPreset)
+        assertEquals(EditorTab.AUDIO, vm.uiState.value.activeTab)
 
         vm.onUndo()
         advanceUntilIdle()
@@ -248,11 +253,24 @@ class FakePlayerController : AudioPlayerController {
         _state.value = _state.value.copy(playbackSpeed = next)
     }
 
+    override fun setFxPreset(preset: AudioFxPreset) {
+        _state.value = _state.value.copy(fxPreset = preset)
+    }
+
     override fun seekToFraction(fraction: Float, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
         _state.value = _state.value.copy(
             activeDraftId = draftId,
             activeFileName = audioFileName,
             positionMs = (fallbackDurationMs * fraction).toLong(),
+            durationMs = fallbackDurationMs
+        )
+    }
+
+    override fun seekToMs(positionMs: Long, draftId: String, audioFileName: String, fallbackDurationMs: Long) {
+        _state.value = _state.value.copy(
+            activeDraftId = draftId,
+            activeFileName = audioFileName,
+            positionMs = positionMs,
             durationMs = fallbackDurationMs
         )
     }

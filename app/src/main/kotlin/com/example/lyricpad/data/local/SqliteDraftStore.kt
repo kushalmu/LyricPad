@@ -6,13 +6,18 @@ import com.example.lyricpad.data.DraftStore
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ACTIVE_TAKE_ID
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_DURATION_MS
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_FILE_NAME
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BACKING_DISPLAY_NAME
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BACKING_FILE_NAME
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BACKING_VOLUME
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BPM
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CAPO
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CREATED_AT
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_FX_PRESET
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ID
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_DELETED
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_PINNED
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_LYRICS
+import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_MARKERS_JSON
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SONG_KEY
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SYNC_STATE
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TAKES_JSON
@@ -20,10 +25,13 @@ import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TITL
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_UPDATED_AT
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_WAVEFORM
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.TABLE_DRAFTS
+import com.example.lyricpad.data.model.AudioFxPreset
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.SyncState
+import com.example.lyricpad.data.model.decodeMarkers
 import com.example.lyricpad.data.model.decodeTakesJson
 import com.example.lyricpad.data.model.decodeWaveform
+import com.example.lyricpad.data.model.encodeMarkers
 import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 
@@ -104,6 +112,19 @@ class SqliteDraftStore(
             } else {
                 putNull(COL_ACTIVE_TAKE_ID)
             }
+            if (draft.backingFileName != null) {
+                put(COL_BACKING_FILE_NAME, draft.backingFileName)
+            } else {
+                putNull(COL_BACKING_FILE_NAME)
+            }
+            if (draft.backingDisplayName != null) {
+                put(COL_BACKING_DISPLAY_NAME, draft.backingDisplayName)
+            } else {
+                putNull(COL_BACKING_DISPLAY_NAME)
+            }
+            put(COL_BACKING_VOLUME, draft.backingVolume.coerceIn(0f, 1f))
+            put(COL_MARKERS_JSON, encodeMarkers(draft.markers))
+            put(COL_FX_PRESET, draft.fxPreset.name)
             put(COL_BPM, draft.bpm)
             put(COL_SONG_KEY, draft.songKey)
             put(COL_CAPO, draft.capo)
@@ -136,6 +157,7 @@ class SqliteDraftStore(
             draft.effectiveTakes.forEach { take ->
                 if (take.fileName.isNotBlank()) result.add(take.fileName)
             }
+            draft.backingFileName?.takeIf { it.isNotBlank() }?.let(result::add)
         }
         return result
     }
@@ -151,11 +173,17 @@ class SqliteDraftStore(
     private fun readDraft(cursor: Cursor): Draft {
         val syncRaw = cursor.getString(cursor.getColumnIndexOrThrow(COL_SYNC_STATE))
         val syncState = runCatching { SyncState.valueOf(syncRaw) }.getOrDefault(SyncState.LOCAL_ONLY)
+        val fxRaw = cursor.getString(cursor.getColumnIndexOrThrow(COL_FX_PRESET))
+        val fxPreset = runCatching { AudioFxPreset.valueOf(fxRaw) }.getOrDefault(AudioFxPreset.RAW)
         val legacyFileName = cursor.getString(cursor.getColumnIndexOrThrow(COL_AUDIO_FILE_NAME))
         val legacyDuration = cursor.getLong(cursor.getColumnIndexOrThrow(COL_AUDIO_DURATION_MS))
         val legacyWaveform = decodeWaveform(cursor.getString(cursor.getColumnIndexOrThrow(COL_WAVEFORM)))
         val takes = decodeTakesJson(cursor.getString(cursor.getColumnIndexOrThrow(COL_TAKES_JSON)))
         val activeTakeId = cursor.getString(cursor.getColumnIndexOrThrow(COL_ACTIVE_TAKE_ID))
+        val backingFileName = cursor.getString(cursor.getColumnIndexOrThrow(COL_BACKING_FILE_NAME))
+        val backingDisplayName = cursor.getString(cursor.getColumnIndexOrThrow(COL_BACKING_DISPLAY_NAME))
+        val backingVolume = cursor.getFloat(cursor.getColumnIndexOrThrow(COL_BACKING_VOLUME)).coerceIn(0f, 1f)
+        val markers = decodeMarkers(cursor.getString(cursor.getColumnIndexOrThrow(COL_MARKERS_JSON)))
         val bpm = cursor.getInt(cursor.getColumnIndexOrThrow(COL_BPM)).coerceIn(40, 240)
         val songKey = cursor.getString(cursor.getColumnIndexOrThrow(COL_SONG_KEY)).orEmpty().ifBlank { "Am" }
         val capo = cursor.getInt(cursor.getColumnIndexOrThrow(COL_CAPO)).coerceIn(0, 12)
@@ -169,6 +197,11 @@ class SqliteDraftStore(
             waveformSamples = legacyWaveform,
             takes = takes,
             activeTakeId = activeTakeId,
+            backingFileName = backingFileName,
+            backingDisplayName = backingDisplayName,
+            backingVolume = backingVolume,
+            markers = markers,
+            fxPreset = fxPreset,
             bpm = bpm,
             songKey = songKey,
             capo = capo,
@@ -196,6 +229,11 @@ class SqliteDraftStore(
             COL_WAVEFORM,
             COL_TAKES_JSON,
             COL_ACTIVE_TAKE_ID,
+            COL_BACKING_FILE_NAME,
+            COL_BACKING_DISPLAY_NAME,
+            COL_BACKING_VOLUME,
+            COL_MARKERS_JSON,
+            COL_FX_PRESET,
             COL_BPM,
             COL_SONG_KEY,
             COL_CAPO,
