@@ -12,7 +12,7 @@ import com.example.lyricpad.audio.VoiceMemoRecorder
 import com.example.lyricpad.data.CloudVaultManager
 import com.example.lyricpad.data.DraftRepository
 import com.example.lyricpad.data.PreferencesStore
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper
 import com.example.lyricpad.data.local.SqliteDraftStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class AppContainer(application: Application) {
-    private val dbHelper = LyricPadDatabaseHelper(application)
+    private val dbHelper = LyricNoterDatabaseHelper(application)
     private val draftStore = SqliteDraftStore(dbHelper)
 
     val preferencesStore = PreferencesStore(application)
@@ -44,7 +44,7 @@ class AppContainer(application: Application) {
     val chordSynthEngine = ChordSynthEngine()
 }
 
-class LyricPadApp : Application() {
+class LyricNoterApp : Application() {
     lateinit var container: AppContainer
         private set
 

@@ -44,7 +44,24 @@ data class AppPreferences(
 }
 
 class PreferencesStore(context: Context) {
-    private val prefs = context.getSharedPreferences("lyricsnoter_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("lyricnoter_prefs", Context.MODE_PRIVATE).also { current ->
+        if (current.all.isEmpty()) {
+            val legacy = context.getSharedPreferences("lyricsnoter_prefs", Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty()) {
+                current.edit().apply {
+                    legacy.all.forEach { (k, v) ->
+                        when (v) {
+                            is String -> putString(k, v)
+                            is Boolean -> putBoolean(k, v)
+                            is Int -> putInt(k, v)
+                            is Long -> putLong(k, v)
+                            is Float -> putFloat(k, v)
+                        }
+                    }
+                }.apply()
+            }
+        }
+    }
 
     private val _state = MutableStateFlow(readPrefs())
     val state: StateFlow<AppPreferences> = _state.asStateFlow()

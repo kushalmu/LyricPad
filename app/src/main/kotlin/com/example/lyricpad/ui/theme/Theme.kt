@@ -14,7 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 val LocalStudioPalette = staticCompositionLocalOf { paletteForTheme(AppThemeStyle.SWISS_STUDIO) }
 
 @Composable
-fun LyricPadTheme(
+fun LyricNoterTheme(
     themeStyle: AppThemeStyle = AppThemeStyle.SWISS_STUDIO,
     content: @Composable () -> Unit
 ) {

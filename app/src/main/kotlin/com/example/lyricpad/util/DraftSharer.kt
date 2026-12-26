@@ -71,7 +71,7 @@ object DraftSharer {
         val safeName = draft.displayTitle()
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .take(36)
-            .ifBlank { "LyricsNoter_Draft" }
+            .ifBlank { "LyricNoter_Draft" }
         val outFile = File(exportsDir, "$safeName.txt")
 
         val content = buildString {
@@ -85,7 +85,7 @@ object DraftSharer {
             append(draft.lyrics.trim())
             appendLine()
             appendLine()
-            append("Exported from LyricsNoter")
+            append("Exported from LyricNoter")
         }
         outFile.writeText(content)
 
@@ -183,7 +183,7 @@ object DraftSharer {
         canvas.restore()
 
         // Lyrics body
-        val snippet = draft.lyrics.trim().ifBlank { "Captured in LyricsNoter" }
+        val snippet = draft.lyrics.trim().ifBlank { "Captured in LyricNoter" }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#2B2B29")
             textSize = 40f
@@ -218,12 +218,22 @@ object DraftSharer {
             )
         }
 
+        // Minimal LyricNoter emblem next to wordmark
+        val logoInk = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#101010") }
+        val logoDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F2B705") }
+        val markY = height - 134f
+        canvas.drawRoundRect(RectF(128f, markY, 134f, markY + 32f), 3f, 3f, logoInk)
+        canvas.drawRoundRect(RectF(139f, markY + 7f, 145f, markY + 32f), 3f, 3f, logoInk)
+        canvas.drawRoundRect(RectF(150f, markY + 3f, 156f, markY + 28f), 3f, 3f, logoInk)
+        canvas.drawCircle(164f, markY + 4f, 3.5f, logoDot)
+        canvas.drawRoundRect(RectF(161f, markY + 12f, 167f, markY + 27f), 3f, 3f, logoInk)
+
         val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#70706B")
             textSize = 28f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("LYRICSNOTER · OFFLINE STUDIO", 128f, height - 108f, brandPaint)
+        canvas.drawText("LYRICNOTER · OFFLINE STUDIO", 184f, height - 108f, brandPaint)
 
         return bitmap
     }

@@ -109,13 +109,14 @@ import com.example.lyricpad.ui.components.AnimatedNumberText
 import com.example.lyricpad.ui.components.CloudVaultSheet
 import com.example.lyricpad.ui.components.DockDestination
 import com.example.lyricpad.ui.components.FloatingThreeCircleDock
+import com.example.lyricpad.ui.components.LyricNoterMark
 import com.example.lyricpad.ui.components.MicroToastPill
 import com.example.lyricpad.ui.components.OverlappingSquircleStack
 import com.example.lyricpad.ui.components.ThemeStudioSheet
 import com.example.lyricpad.ui.components.bounceClick
 import com.example.lyricpad.ui.theme.AppThemeStyle
 import com.example.lyricpad.ui.theme.LocalStudioPalette
-import com.example.lyricpad.ui.theme.LyricPadTheme
+import com.example.lyricpad.ui.theme.LyricNoterTheme
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -289,7 +290,7 @@ fun DraftsListScreen(
                 celebrationTick = vaultCelebration,
                 onExportToCloudStorage = {
                     soundEffects.play(UiSound.TAP)
-                    createBackupLauncher.launch("LyricsNoter_Vault_${System.currentTimeMillis() / 1000}.zip")
+                    createBackupLauncher.launch("LyricNoter_Vault_${System.currentTimeMillis() / 1000}.zip")
                 },
                 onShareVaultZip = {
                     scope.launch {
@@ -441,11 +442,19 @@ internal fun DraftsListContent(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "LyricsNoter",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = palette.inkPrimary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LyricNoterMark(
+                        modifier = Modifier.size(width = 24.dp, height = 22.dp)
+                    )
+                    Text(
+                        text = "LyricNoter",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = palette.inkPrimary
+                    )
+                }
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -1263,7 +1272,7 @@ private fun EmptyDraftsState(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun DraftsListPreview() {
-    LyricPadTheme(themeStyle = AppThemeStyle.SWISS_STUDIO) {
+    LyricNoterTheme(themeStyle = AppThemeStyle.SWISS_STUDIO) {
         DraftsListContent(
             uiState = DraftsListUiState(isLoading = false),
             isMasonryLayout = false,

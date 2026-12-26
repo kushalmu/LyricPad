@@ -5,9 +5,15 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.lyricpad.data.model.AudioFxPreset
 import com.example.lyricpad.data.model.SyncState
+import java.io.File
 
-class LyricPadDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+class LyricNoterDatabaseHelper(context: Context) :
+    SQLiteOpenHelper(
+        prepareMigratedContext(context),
+        DATABASE_NAME,
+        null,
+        DATABASE_VERSION
+    ) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -74,8 +80,25 @@ class LyricPadDatabaseHelper(context: Context) :
     }
 
     companion object {
-        const val DATABASE_NAME = "lyricpad.db"
+        const val DATABASE_NAME = "lyricnoter.db"
+        private const val LEGACY_DATABASE_NAME = "lyricpad.db"
         const val DATABASE_VERSION = 4
+
+        private fun prepareMigratedContext(context: Context): Context {
+            val legacyDb = context.getDatabasePath(LEGACY_DATABASE_NAME)
+            val currentDb = context.getDatabasePath(DATABASE_NAME)
+            if (legacyDb.exists() && !currentDb.exists()) {
+                currentDb.parentFile?.mkdirs()
+                legacyDb.renameTo(currentDb)
+                listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                    val legacySidecar = File(legacyDb.path + suffix)
+                    if (legacySidecar.exists()) {
+                        legacySidecar.renameTo(File(currentDb.path + suffix))
+                    }
+                }
+            }
+            return context
+        }
 
         const val TABLE_DRAFTS = "drafts"
 

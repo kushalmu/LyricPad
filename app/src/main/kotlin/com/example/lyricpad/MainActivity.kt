@@ -13,13 +13,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.lyricpad.ui.theme.LyricPadTheme
+import com.example.lyricpad.ui.theme.LyricNoterTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val appContainer = (application as LyricPadApp).container
+        val appContainer = (application as LyricNoterApp).container
 
         setContent {
             val prefs by appContainer.preferencesStore.state.collectAsStateWithLifecycle()
@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            LyricPadTheme(themeStyle = prefs.themeStyle) {
+            LyricNoterTheme(themeStyle = prefs.themeStyle) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

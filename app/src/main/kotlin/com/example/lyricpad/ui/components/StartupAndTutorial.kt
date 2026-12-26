@@ -113,27 +113,17 @@ fun MinimalStartupSplash(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.alpha(logoAlpha.value)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.height(42.dp)
-            ) {
-                barHeights.forEachIndexed { idx, target ->
-                    val factor = ((barsProgress.value * 1.4f) - idx * 0.08f).coerceIn(0.15f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .width(4.5.dp)
-                            .height(target * factor)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (idx == 2) palette.accentSolid else palette.inkPrimary)
-                    )
-                }
-            }
+            LyricNoterMark(
+                revealProgress = barsProgress.value,
+                inkColor = palette.inkPrimary,
+                dotColor = palette.highlightDot,
+                modifier = Modifier.size(width = 48.dp, height = 44.dp)
+            )
 
             Spacer(modifier = Modifier.height(22.dp))
 
             Text(
-                text = "LyricsNoter",
+                text = "LyricNoter",
                 style = MaterialTheme.typography.headlineLarge.copy(
                     fontSize = 30.sp,
                     letterSpacing = (-0.8).sp,

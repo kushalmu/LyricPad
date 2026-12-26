@@ -152,7 +152,7 @@ import com.example.lyricpad.ui.components.bounceClick
 import com.example.lyricpad.ui.theme.AppThemeStyle
 import com.example.lyricpad.ui.theme.CompactTimerTextStyle
 import com.example.lyricpad.ui.theme.LocalStudioPalette
-import com.example.lyricpad.ui.theme.LyricPadTheme
+import com.example.lyricpad.ui.theme.LyricNoterTheme
 import com.example.lyricpad.ui.theme.LyricTitleTextStyle
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
 import com.example.lyricpad.util.DraftSharer
@@ -2881,7 +2881,7 @@ private fun SmallControlPill(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun EditorAudioLabPreview() {
-    LyricPadTheme(themeStyle = AppThemeStyle.NOTHING_DOT) {
+    LyricNoterTheme(themeStyle = AppThemeStyle.NOTHING_DOT) {
         val take1 = AudioTake(
             id = "t1",
             fileName = "t1.m4a",

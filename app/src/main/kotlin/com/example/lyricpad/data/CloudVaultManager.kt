@@ -70,7 +70,7 @@ class CloudVaultManager(
     suspend fun createShareableVaultIntent(): Result<Intent> = withContext(Dispatchers.IO) {
         runCatching {
             val exportsDir = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
-            val archiveFile = File(exportsDir, "LyricsNoter_Vault_Backup.zip")
+            val archiveFile = File(exportsDir, "LyricNoter_Vault_Backup.zip")
             FileOutputStream(archiveFile).use { writeArchiveToStream(it) }
             preferencesStore.recordVaultBackupTime()
 
@@ -81,7 +81,7 @@ class CloudVaultManager(
             )
             Intent(Intent.ACTION_SEND).apply {
                 type = "application/zip"
-                putExtra(Intent.EXTRA_SUBJECT, "LyricsNoter Studio Vault Backup")
+                putExtra(Intent.EXTRA_SUBJECT, "LyricNoter Studio Vault Backup")
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -145,7 +145,7 @@ class CloudVaultManager(
             while (entry != null) {
                 if (!entry.isDirectory) {
                     when {
-                        entry.name == ENTRY_CATALOG -> {
+                        entry.name == ENTRY_CATALOG || entry.name == LEGACY_ENTRY_CATALOG -> {
                             catalogRaw = zip.readBytes().toString(Charsets.UTF_8)
                         }
                         entry.name.startsWith(ENTRY_AUDIO_DIR) -> {
@@ -188,7 +188,8 @@ class CloudVaultManager(
     }
 
     companion object {
-        private const val ENTRY_CATALOG = "lyricsnoter_catalog.txt"
+        private const val ENTRY_CATALOG = "lyricnoter_catalog.txt"
+        private const val LEGACY_ENTRY_CATALOG = "lyricsnoter_catalog.txt"
         private const val ENTRY_AUDIO_DIR = "recordings/"
         private const val FIELD_SEP = "\u001F"
         private const val RECORD_SEP = "\u001E"

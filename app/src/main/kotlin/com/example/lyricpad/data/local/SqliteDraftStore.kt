@@ -3,28 +3,28 @@ package com.example.lyricpad.data.local
 import android.content.ContentValues
 import android.database.Cursor
 import com.example.lyricpad.data.DraftStore
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ACTIVE_TAKE_ID
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_DURATION_MS
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_AUDIO_FILE_NAME
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BACKING_DISPLAY_NAME
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BACKING_FILE_NAME
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BACKING_VOLUME
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_BPM
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CAPO
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_CREATED_AT
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_FX_PRESET
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_ID
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_DELETED
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_IS_PINNED
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_LYRICS
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_MARKERS_JSON
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SONG_KEY
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_SYNC_STATE
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TAKES_JSON
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_TITLE
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_UPDATED_AT
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.COL_WAVEFORM
-import com.example.lyricpad.data.local.LyricPadDatabaseHelper.Companion.TABLE_DRAFTS
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_ACTIVE_TAKE_ID
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_AUDIO_DURATION_MS
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_AUDIO_FILE_NAME
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_BACKING_DISPLAY_NAME
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_BACKING_FILE_NAME
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_BACKING_VOLUME
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_BPM
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_CAPO
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_CREATED_AT
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_FX_PRESET
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_ID
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_IS_DELETED
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_IS_PINNED
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_LYRICS
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_MARKERS_JSON
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_SONG_KEY
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_SYNC_STATE
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_TAKES_JSON
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_TITLE
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_UPDATED_AT
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.COL_WAVEFORM
+import com.example.lyricpad.data.local.LyricNoterDatabaseHelper.Companion.TABLE_DRAFTS
 import com.example.lyricpad.data.model.AudioFxPreset
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.SyncState
@@ -36,7 +36,7 @@ import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 
 class SqliteDraftStore(
-    private val dbHelper: LyricPadDatabaseHelper
+    private val dbHelper: LyricNoterDatabaseHelper
 ) : DraftStore {
 
     override fun getAllActiveDrafts(): List<Draft> {
