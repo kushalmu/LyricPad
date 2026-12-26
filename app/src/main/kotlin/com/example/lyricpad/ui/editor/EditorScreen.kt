@@ -44,8 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -91,7 +89,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +106,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.audio.ChordProgression
+import com.example.lyricpad.audio.ChordSynthEngine
 import com.example.lyricpad.audio.MetronomeState
 import com.example.lyricpad.audio.PlaybackState
 import com.example.lyricpad.audio.RecordingState
@@ -122,6 +121,7 @@ import com.example.lyricpad.data.model.AudioTake
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.ui.components.AnimatedEqualizerBars
+import com.example.lyricpad.ui.components.BreathingStudioAura
 import com.example.lyricpad.ui.components.CelebrationRipple
 import com.example.lyricpad.ui.components.DockDestination
 import com.example.lyricpad.ui.components.FloatingThreeCircleDock
@@ -131,22 +131,12 @@ import com.example.lyricpad.ui.components.RollingSecondsDrum
 import com.example.lyricpad.ui.components.SlidingPillToggle
 import com.example.lyricpad.ui.components.WaveformScrubber
 import com.example.lyricpad.ui.components.bounceClick
-import com.example.lyricpad.ui.theme.AmberDot
-import com.example.lyricpad.ui.theme.CardWhite
+import com.example.lyricpad.ui.theme.AppThemeStyle
 import com.example.lyricpad.ui.theme.CompactTimerTextStyle
-import com.example.lyricpad.ui.theme.HairlineBorder
-import com.example.lyricpad.ui.theme.InkPrimary
-import com.example.lyricpad.ui.theme.InkSecondary
-import com.example.lyricpad.ui.theme.InkTertiary
+import com.example.lyricpad.ui.theme.LocalStudioPalette
 import com.example.lyricpad.ui.theme.LyricPadTheme
 import com.example.lyricpad.ui.theme.LyricTitleTextStyle
-import com.example.lyricpad.ui.theme.Obsidian
-import com.example.lyricpad.ui.theme.PaperCanvas
-import com.example.lyricpad.ui.theme.RecordingCoral
-import com.example.lyricpad.ui.theme.SoftSurface
-import com.example.lyricpad.ui.theme.SuccessGreen
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
-import com.example.lyricpad.ui.theme.WarmSand
 import com.example.lyricpad.util.DraftSharer
 import com.example.lyricpad.util.SyllableCounter
 import kotlinx.coroutines.delay
@@ -237,12 +227,17 @@ fun EditorScreen(
         onRedo = viewModel::onRedo,
         onInsertSectionTag = viewModel::onInsertSectionTag,
         onInsertChordTag = viewModel::onInsertChordTag,
+        onAppendRhymeWord = viewModel::onAppendRhymeWord,
+        onPlayChordPad = viewModel::onPlayChordPad,
+        onPlayProgression = viewModel::onPlayProgression,
+        onInsertProgression = viewModel::onInsertProgression,
         onToggleSyllables = viewModel::onToggleSyllables,
         onToggleRhymes = viewModel::onToggleRhymes,
         onToggleTeleprompter = viewModel::onToggleTeleprompter,
         onTogglePin = viewModel::onTogglePin,
         onSongKeyChange = viewModel::onSongKeyChange,
         onAdjustCapo = viewModel::onAdjustCapo,
+        onThemeStyleChange = viewModel::onThemeStyleChange,
         onFontChoiceChange = viewModel::onFontChoiceChange,
         onFontSizeChange = viewModel::onFontSizeChange,
         onLineSpacingChange = viewModel::onLineSpacingChange,
@@ -304,12 +299,17 @@ internal fun EditorContent(
     onRedo: () -> Unit,
     onInsertSectionTag: (String) -> Unit,
     onInsertChordTag: (String) -> Unit,
+    onAppendRhymeWord: (String) -> Unit,
+    onPlayChordPad: (String) -> Unit,
+    onPlayProgression: (ChordProgression) -> Unit,
+    onInsertProgression: (ChordProgression) -> Unit,
     onToggleSyllables: () -> Unit,
     onToggleRhymes: () -> Unit,
     onToggleTeleprompter: () -> Unit,
     onTogglePin: () -> Unit,
     onSongKeyChange: (String) -> Unit,
     onAdjustCapo: (Int) -> Unit,
+    onThemeStyleChange: (AppThemeStyle) -> Unit,
     onFontChoiceChange: (EditorFontChoice) -> Unit,
     onFontSizeChange: (Int) -> Unit,
     onLineSpacingChange: (LineSpacingChoice) -> Unit,
@@ -340,6 +340,7 @@ internal fun EditorContent(
     onConfirmDeleteDraft: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     val isRecordingThisDraft =
         uiState.recordingState.isRecording && uiState.recordingState.draftId == uiState.draft.id
     val isActivePlaybackForThisDraft =
@@ -352,7 +353,7 @@ internal fun EditorContent(
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = PaperCanvas,
+            containerColor = palette.canvas,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { _ ->
             Column(
@@ -397,6 +398,7 @@ internal fun EditorContent(
                                 onRedo = onRedo,
                                 onInsertSectionTag = onInsertSectionTag,
                                 onInsertChordTag = onInsertChordTag,
+                                onAppendRhymeWord = onAppendRhymeWord,
                                 onToggleSyllables = onToggleSyllables,
                                 onToggleRhymes = onToggleRhymes,
                                 onSelectTake = onSelectTake,
@@ -429,6 +431,9 @@ internal fun EditorContent(
                                 onToggleMetronome = onToggleMetronome,
                                 onSongKeyChange = onSongKeyChange,
                                 onAdjustCapo = onAdjustCapo,
+                                onPlayChordPad = onPlayChordPad,
+                                onPlayProgression = onPlayProgression,
+                                onInsertProgression = onInsertProgression,
                                 onToggleTeleprompter = onToggleTeleprompter,
                                 onDeleteAudioTap = onRequestDeleteAudio
                             )
@@ -450,10 +455,11 @@ internal fun EditorContent(
     if (showFontSheet) {
         ModalBottomSheet(
             onDismissRequest = { showFontSheet = false },
-            containerColor = CardWhite
+            containerColor = palette.card
         ) {
             TypographyCustomizerSheet(
                 preferences = uiState.preferences,
+                onThemeStyleChange = onThemeStyleChange,
                 onFontChoiceChange = onFontChoiceChange,
                 onFontSizeChange = onFontSizeChange,
                 onLineSpacingChange = onLineSpacingChange,
@@ -466,7 +472,7 @@ internal fun EditorContent(
     if (showShareSheet) {
         ModalBottomSheet(
             onDismissRequest = { showShareSheet = false },
-            containerColor = CardWhite
+            containerColor = palette.card
         ) {
             ShareExportSheet(
                 hasAudio = uiState.draft.hasAudio,
@@ -497,33 +503,33 @@ internal fun EditorContent(
     if (uiState.showReplaceAudioDialog) {
         AlertDialog(
             onDismissRequest = onDismissReplaceAudio,
-            containerColor = CardWhite,
+            containerColor = palette.card,
             title = {
                 Text(
                     text = "Record melody take",
                     style = MaterialTheme.typography.titleMedium,
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
             },
             text = {
                 Text(
                     text = "Save this as a new take (recommended) or replace the active take?",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary
+                    color = palette.inkSecondary
                 )
             },
             confirmButton = {
                 TextButton(onClick = onConfirmAddNewTake) {
-                    Text("Add Take", color = InkPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("Add Take", color = palette.inkPrimary, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = onDismissReplaceAudio) {
-                        Text("Cancel", color = InkSecondary)
+                        Text("Cancel", color = palette.inkSecondary)
                     }
                     TextButton(onClick = onConfirmReplaceAudio) {
-                        Text("Replace", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
+                        Text("Replace", color = palette.recColor, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -533,29 +539,29 @@ internal fun EditorContent(
     if (uiState.showDeleteAudioDialog) {
         AlertDialog(
             onDismissRequest = onDismissDeleteAudio,
-            containerColor = CardWhite,
+            containerColor = palette.card,
             title = {
                 Text(
                     text = "Remove active audio take?",
                     style = MaterialTheme.typography.titleMedium,
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
             },
             text = {
                 Text(
                     text = "Your lyrics stay untouched. Only the active audio take will be deleted.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary
+                    color = palette.inkSecondary
                 )
             },
             confirmButton = {
                 TextButton(onClick = onConfirmDeleteAudio) {
-                    Text("Remove", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
+                    Text("Remove", color = palette.recColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = onDismissDeleteAudio) {
-                    Text("Cancel", color = InkPrimary)
+                    Text("Cancel", color = palette.inkPrimary)
                 }
             }
         )
@@ -564,29 +570,29 @@ internal fun EditorContent(
     if (uiState.showDeleteDraftDialog) {
         AlertDialog(
             onDismissRequest = onDismissDeleteDraft,
-            containerColor = CardWhite,
+            containerColor = palette.card,
             title = {
                 Text(
                     text = "Delete this draft?",
                     style = MaterialTheme.typography.titleMedium,
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
             },
             text = {
                 Text(
                     text = "This permanently deletes the lyrics and all attached audio takes.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary
+                    color = palette.inkSecondary
                 )
             },
             confirmButton = {
                 TextButton(onClick = onConfirmDeleteDraft) {
-                    Text("Delete", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
+                    Text("Delete", color = palette.recColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = onDismissDeleteDraft) {
-                    Text("Cancel", color = InkPrimary)
+                    Text("Cancel", color = palette.inkPrimary)
                 }
             }
         )
@@ -605,6 +611,7 @@ private fun EditorTopBar(
     onTogglePin: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
@@ -620,7 +627,7 @@ private fun EditorTopBar(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Obsidian,
+                color = palette.accentSolid,
                 modifier = Modifier
                     .size(40.dp)
                     .bounceClick(onClick = onBackClick)
@@ -629,7 +636,7 @@ private fun EditorTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = "Back",
-                        tint = CardWhite,
+                        tint = palette.onAccentSolid,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -642,8 +649,8 @@ private fun EditorTopBar(
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder)
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -653,13 +660,13 @@ private fun EditorTopBar(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(if (saveStatus == SaveStatus.SAVING) AmberDot else SuccessGreen)
+                                .background(if (saveStatus == SaveStatus.SAVING) palette.highlightDot else palette.successColor)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = if (saveStatus == SaveStatus.SAVING) "Saving" else "Saved",
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                            color = InkSecondary
+                            color = palette.inkSecondary
                         )
                     }
                 }
@@ -681,8 +688,8 @@ private fun EditorTopBar(
 
             Surface(
                 shape = CircleShape,
-                color = CardWhite,
-                border = BorderStroke(1.dp, HairlineBorder),
+                color = palette.card,
+                border = BorderStroke(palette.borderWidthDp, palette.border),
                 modifier = Modifier
                     .size(36.dp)
                     .bounceClick(onClick = onOpenFonts)
@@ -690,8 +697,8 @@ private fun EditorTopBar(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.TextFields,
-                        contentDescription = "Fonts & styling",
-                        tint = InkPrimary,
+                        contentDescription = "Theme & Fonts",
+                        tint = palette.inkPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -700,8 +707,8 @@ private fun EditorTopBar(
             Box {
                 Surface(
                     shape = CircleShape,
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(36.dp)
                         .bounceClick { menuExpanded = true }
@@ -710,7 +717,7 @@ private fun EditorTopBar(
                         Icon(
                             imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = "Draft options",
-                            tint = InkPrimary,
+                            tint = palette.inkPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -718,27 +725,27 @@ private fun EditorTopBar(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    containerColor = CardWhite
+                    containerColor = palette.card
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Share & Export", color = InkPrimary) },
-                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = InkPrimary) },
+                        text = { Text("Share & Export", color = palette.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = palette.inkPrimary) },
                         onClick = {
                             menuExpanded = false
                             onOpenShare()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text(if (draft.isPinned) "Unpin draft" else "Pin draft", color = InkPrimary) },
-                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null, tint = InkPrimary) },
+                        text = { Text(if (draft.isPinned) "Unpin draft" else "Pin draft", color = palette.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null, tint = palette.inkPrimary) },
                         onClick = {
                             menuExpanded = false
                             onTogglePin()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete draft", color = RecordingCoral) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = RecordingCoral) },
+                        text = { Text("Delete draft", color = palette.recColor) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.recColor) },
                         onClick = {
                             menuExpanded = false
                             onDeleteClick()
@@ -763,6 +770,7 @@ private fun WriteLyricsBody(
     onRedo: () -> Unit,
     onInsertSectionTag: (String) -> Unit,
     onInsertChordTag: (String) -> Unit,
+    onAppendRhymeWord: (String) -> Unit,
     onToggleSyllables: () -> Unit,
     onToggleRhymes: () -> Unit,
     onSelectTake: (String) -> Unit,
@@ -774,6 +782,7 @@ private fun WriteLyricsBody(
     onCycleSpeed: () -> Unit,
     onDeleteAudioTap: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     val prefs = uiState.preferences
     val dynamicLyricStyle = TextStyle(
         fontFamily = prefs.fontChoice.fontFamily,
@@ -781,7 +790,7 @@ private fun WriteLyricsBody(
         fontSize = prefs.fontSizeSp.sp,
         lineHeight = prefs.lineHeightSp,
         textAlign = prefs.textAlign.textAlign,
-        color = InkPrimary,
+        color = palette.inkPrimary,
         platformStyle = PlatformTextStyle(includeFontPadding = true),
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
@@ -808,15 +817,15 @@ private fun WriteLyricsBody(
                     Text(
                         text = "Untitled song idea...",
                         style = dynamicTitleStyle,
-                        color = InkTertiary,
+                        color = palette.inkTertiary,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 BasicTextField(
                     value = uiState.title,
                     onValueChange = onTitleChange,
-                    textStyle = dynamicTitleStyle.copy(color = InkPrimary),
-                    cursorBrush = SolidColor(Obsidian),
+                    textStyle = dynamicTitleStyle.copy(color = palette.inkPrimary),
+                    cursorBrush = SolidColor(palette.accentSolid),
                     singleLine = false,
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
@@ -825,7 +834,6 @@ private fun WriteLyricsBody(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Quick songwriter toolbar: Undo/Redo, Rhymes, Meter, Section Tags, Quick Chords
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -835,8 +843,8 @@ private fun WriteLyricsBody(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(28.dp)
                         .bounceClick(enabled = uiState.canUndo, onClick = onUndo)
@@ -845,15 +853,15 @@ private fun WriteLyricsBody(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Undo,
                             contentDescription = "Undo",
-                            tint = if (uiState.canUndo) InkPrimary else InkTertiary,
+                            tint = if (uiState.canUndo) palette.inkPrimary else palette.inkTertiary,
                             modifier = Modifier.size(15.dp)
                         )
                     }
                 }
                 Surface(
                     shape = CircleShape,
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(28.dp)
                         .bounceClick(enabled = uiState.canRedo, onClick = onRedo)
@@ -862,34 +870,26 @@ private fun WriteLyricsBody(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Redo,
                             contentDescription = "Redo",
-                            tint = if (uiState.canRedo) InkPrimary else InkTertiary,
+                            tint = if (uiState.canRedo) palette.inkPrimary else palette.inkTertiary,
                             modifier = Modifier.size(15.dp)
                         )
                     }
                 }
 
-                ToolToggleChip(
-                    label = "Rhymes",
-                    selected = uiState.showRhymes,
-                    onClick = onToggleRhymes
-                )
-                ToolToggleChip(
-                    label = "Meter",
-                    selected = uiState.showSyllables,
-                    onClick = onToggleSyllables
-                )
+                ToolToggleChip(label = "Rhymes", selected = uiState.showRhymes, onClick = onToggleRhymes)
+                ToolToggleChip(label = "Meter", selected = uiState.showSyllables, onClick = onToggleSyllables)
 
                 listOf("Verse", "Chorus", "Bridge", "Hook").forEach { tag ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = CardWhite,
-                        border = BorderStroke(1.dp, HairlineBorder),
+                        color = palette.card,
+                        border = BorderStroke(palette.borderWidthDp, palette.border),
                         modifier = Modifier.bounceClick { onInsertSectionTag(tag) }
                     ) {
                         Text(
                             text = "+ $tag",
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                            color = InkSecondary,
+                            color = palette.inkSecondary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -898,14 +898,14 @@ private fun WriteLyricsBody(
                 listOf("Am", "F", "C", "G", "Dm", "Em").forEach { chord ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = SoftSurface,
-                        border = BorderStroke(1.dp, HairlineBorder),
+                        color = palette.softSurface,
+                        border = BorderStroke(palette.borderWidthDp, palette.border),
                         modifier = Modifier.bounceClick { onInsertChordTag(chord) }
                     ) {
                         Text(
                             text = chord,
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                            color = InkPrimary,
+                            color = palette.inkPrimary,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
@@ -913,10 +913,9 @@ private fun WriteLyricsBody(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.7f), thickness = 1.dp)
+            HorizontalDivider(color = palette.border.copy(alpha = 0.7f), thickness = 1.dp)
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Lyrics area + optional Rhyme & Syllable Meter gutter
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -931,7 +930,7 @@ private fun WriteLyricsBody(
                         Text(
                             text = "Write lyrics in English, Devanagari, or Romanized Hindi/Urdu...\n\nTap Record below to capture a melody while reading your words.",
                             style = dynamicLyricStyle,
-                            color = InkTertiary,
+                            color = palette.inkTertiary,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -939,7 +938,7 @@ private fun WriteLyricsBody(
                         value = uiState.lyrics,
                         onValueChange = onLyricsChange,
                         textStyle = dynamicLyricStyle,
-                        cursorBrush = SolidColor(Obsidian),
+                        cursorBrush = SolidColor(palette.accentSolid),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 240.dp)
@@ -966,12 +965,12 @@ private fun WriteLyricsBody(
                                 if (uiState.showRhymes && rhymeInfo?.groupLabel != null) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = if (rhymeInfo.groupIndex % 2 == 0) Obsidian else AmberDot
+                                        color = if (rhymeInfo.groupIndex % 2 == 0) palette.accentSolid else palette.highlightDot
                                     ) {
                                         Text(
                                             text = rhymeInfo.groupLabel,
                                             style = CompactTimerTextStyle.copy(fontSize = 10.sp),
-                                            color = if (rhymeInfo.groupIndex % 2 == 0) CardWhite else InkPrimary,
+                                            color = if (rhymeInfo.groupIndex % 2 == 0) palette.onAccentSolid else palette.inkPrimary,
                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                         )
                                     }
@@ -980,7 +979,7 @@ private fun WriteLyricsBody(
                                     Text(
                                         text = if (syllables > 0) "$syllables" else "·",
                                         style = CompactTimerTextStyle.copy(fontSize = 11.sp),
-                                        color = if (syllables > 0) InkSecondary else InkTertiary.copy(alpha = 0.4f)
+                                        color = if (syllables > 0) palette.inkSecondary else palette.inkTertiary.copy(alpha = 0.4f)
                                     )
                                 }
                             }
@@ -990,6 +989,42 @@ private fun WriteLyricsBody(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // Offline Phonetic Rhyme Suggester Strip
+        AnimatedVisibility(visible = uiState.showRhymes && uiState.rhymeSuggestions != null) {
+            val suggestions = uiState.rhymeSuggestions
+            if (suggestions != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${suggestions.first} →",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.inkSecondary
+                    )
+                    suggestions.second.forEach { word ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.card,
+                            border = BorderStroke(palette.borderWidthDp, palette.border),
+                            modifier = Modifier.bounceClick { onAppendRhymeWord(word) }
+                        ) {
+                            Text(
+                                text = word,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.inkPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         MonochromeAudioDock(
@@ -1031,9 +1066,13 @@ private fun StudioHeroBody(
     onToggleMetronome: () -> Unit,
     onSongKeyChange: (String) -> Unit,
     onAdjustCapo: (Int) -> Unit,
+    onPlayChordPad: (String) -> Unit,
+    onPlayProgression: (ChordProgression) -> Unit,
+    onInsertProgression: (ChordProgression) -> Unit,
     onToggleTeleprompter: () -> Unit,
     onDeleteAudioTap: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     val activeTake = uiState.draft.activeTake
     val displayMs = when {
         isRecording -> uiState.recordingState.elapsedMs
@@ -1076,29 +1115,36 @@ private fun StudioHeroBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(
-                        text = String.format(Locale.US, "%02d", minutes),
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 68.sp,
-                            lineHeight = 68.sp,
-                            fontWeight = FontWeight.Normal,
-                            letterSpacing = (-2.5).sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = InkPrimary
+                Box(contentAlignment = Alignment.Center) {
+                    BreathingStudioAura(
+                        isActive = isRecording || isPlaying,
+                        color = if (isRecording) palette.recColor else palette.accentSolid,
+                        modifier = Modifier.size(130.dp)
                     )
-                    Text(
-                        text = String.format(Locale.US, "%02d", totalSeconds % 60),
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 68.sp,
-                            lineHeight = 68.sp,
-                            fontWeight = FontWeight.Normal,
-                            letterSpacing = (-2.5).sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = if (isRecording) RecordingCoral else InkPrimary
-                    )
+                    Column {
+                        Text(
+                            text = String.format(Locale.US, "%02d", minutes),
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = 68.sp,
+                                lineHeight = 68.sp,
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = (-2.5).sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%02d", totalSeconds % 60),
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = 68.sp,
+                                lineHeight = 68.sp,
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = (-2.5).sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (isRecording) palette.recColor else palette.inkPrimary
+                        )
+                    }
                 }
 
                 Column(
@@ -1111,7 +1157,7 @@ private fun StudioHeroBody(
                             fontSize = 20.sp,
                             lineHeight = 25.sp
                         ),
-                        color = InkPrimary
+                        color = palette.inkPrimary
                     )
 
                     Row(
@@ -1127,12 +1173,12 @@ private fun StudioHeroBody(
                             Text(
                                 text = "${uiState.draft.wordCount()}w · ~${uiState.draft.estimatedSingSeconds()}s",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = InkSecondary
+                                color = palette.inkSecondary
                             )
                             Text(
                                 text = "${uiState.songKey} · ${uiState.bpm} BPM",
                                 style = CompactTimerTextStyle,
-                                color = InkPrimary
+                                color = palette.inkPrimary
                             )
                         }
                     }
@@ -1147,7 +1193,7 @@ private fun StudioHeroBody(
                     fontSize = 28.sp,
                     lineHeight = 34.sp
                 ),
-                color = InkPrimary,
+                color = palette.inkPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.bounceClick(onClick = onSwitchToWrite)
@@ -1155,7 +1201,7 @@ private fun StudioHeroBody(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Key, Capo & Teleprompter quick strip
+            // Key + Capo strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1168,14 +1214,14 @@ private fun StudioHeroBody(
                     val selected = uiState.songKey == k
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (selected) Obsidian else CardWhite,
-                        border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+                        color = if (selected) palette.accentSolid else palette.card,
+                        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
                         modifier = Modifier.bounceClick { onSongKeyChange(k) }
                     ) {
                         Text(
                             text = k,
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                            color = if (selected) CardWhite else InkPrimary,
+                            color = if (selected) palette.onAccentSolid else palette.inkPrimary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -1183,8 +1229,8 @@ private fun StudioHeroBody(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier.bounceClick {
                         val delta = if (uiState.capo >= 7) -uiState.capo else 1
                         onAdjustCapo(delta)
@@ -1193,7 +1239,7 @@ private fun StudioHeroBody(
                     Text(
                         text = if (uiState.capo == 0) "Capo 0" else "Capo ${uiState.capo}",
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = InkSecondary,
+                        color = palette.inkSecondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -1201,11 +1247,22 @@ private fun StudioHeroBody(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Teleprompter Auto-Scroll Perform Box
+            // Offline Polyphonic Chord Synth Pad & Progressions Card
+            ChordSynthPadCard(
+                songKey = uiState.songKey,
+                activeChord = uiState.activePlayingChord,
+                onPlayChord = onPlayChordPad,
+                onPlayProgression = onPlayProgression,
+                onInsertProgression = onInsertProgression
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Teleprompter Box
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (uiState.isTeleprompterActive) Obsidian else SoftSurface,
-                border = if (uiState.isTeleprompterActive) null else BorderStroke(1.dp, HairlineBorder),
+                shape = RoundedCornerShape(palette.cardCornerDp),
+                color = if (uiState.isTeleprompterActive) palette.accentSolid else palette.softSurface,
+                border = if (uiState.isTeleprompterActive) null else BorderStroke(palette.borderWidthDp, palette.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -1217,17 +1274,17 @@ private fun StudioHeroBody(
                         Text(
                             text = "PERFORM TELEPROMPTER",
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
-                            color = if (uiState.isTeleprompterActive) CardWhite.copy(alpha = 0.65f) else InkTertiary
+                            color = if (uiState.isTeleprompterActive) palette.onAccentSolid.copy(alpha = 0.68f) else palette.inkTertiary
                         )
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (uiState.isTeleprompterActive) RecordingCoral else Obsidian,
+                            color = if (uiState.isTeleprompterActive) palette.recColor else palette.accentSolid,
                             modifier = Modifier.bounceClick(onClick = onToggleTeleprompter)
                         ) {
                             Text(
                                 text = if (uiState.isTeleprompterActive) "Stop Scroll" else "Auto Scroll",
                                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = CardWhite,
+                                color = palette.onAccentSolid,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -1248,7 +1305,7 @@ private fun StudioHeroBody(
                                     fontSize = 17.sp,
                                     lineHeight = 26.sp
                                 ),
-                                color = if (uiState.isTeleprompterActive) CardWhite else InkPrimary
+                                color = if (uiState.isTeleprompterActive) palette.onAccentSolid else palette.inkPrimary
                             )
                         }
                     }
@@ -1268,9 +1325,9 @@ private fun StudioHeroBody(
             Spacer(modifier = Modifier.height(12.dp))
 
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = SoftSurface,
-                border = BorderStroke(1.dp, HairlineBorder),
+                shape = RoundedCornerShape(palette.cardCornerDp),
+                color = palette.softSurface,
+                border = BorderStroke(palette.borderWidthDp, palette.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1292,7 +1349,7 @@ private fun StudioHeroBody(
                     val takeIndex = uiState.draft.effectiveTakes.indexOfFirst { it.id == activeTake?.id }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = Obsidian,
+                        color = palette.accentSolid,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1310,13 +1367,13 @@ private fun StudioHeroBody(
                                         else -> "NO AUDIO ATTACHED"
                                     },
                                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                    color = CardWhite.copy(alpha = 0.65f)
+                                    color = palette.onAccentSolid.copy(alpha = 0.68f)
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = if (activeTake != null) "Tap Play or drag ruler" else "Tap mic below to record",
                                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                                    color = CardWhite
+                                    color = palette.onAccentSolid
                                 )
                             }
 
@@ -1327,7 +1384,7 @@ private fun StudioHeroBody(
                                 if (activeTake != null && !isRecording) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = CardWhite.copy(alpha = 0.14f),
+                                        color = palette.onAccentSolid.copy(alpha = 0.16f),
                                         modifier = Modifier
                                             .size(36.dp)
                                             .bounceClick(onClick = onPlayPauseTap)
@@ -1336,7 +1393,7 @@ private fun StudioHeroBody(
                                             Icon(
                                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                                tint = CardWhite,
+                                                tint = palette.onAccentSolid,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -1345,7 +1402,7 @@ private fun StudioHeroBody(
                                 Text(
                                     text = formatClockDurationMs(displayMs),
                                     style = TabularTimerTextStyle.copy(fontSize = 24.sp),
-                                    color = CardWhite
+                                    color = palette.onAccentSolid
                                 )
                             }
                         }
@@ -1423,29 +1480,167 @@ private fun StudioHeroBody(
 }
 
 @Composable
+private fun ChordSynthPadCard(
+    songKey: String,
+    activeChord: String?,
+    onPlayChord: (String) -> Unit,
+    onPlayProgression: (ChordProgression) -> Unit,
+    onInsertProgression: (ChordProgression) -> Unit
+) {
+    val palette = LocalStudioPalette.current
+    val progressions = remember(songKey) { ChordSynthEngine.progressionsForKey(songKey) }
+    val chords = listOf("Am", "F", "C", "G", "Dm", "Em", "D", "E")
+
+    Surface(
+        shape = RoundedCornerShape(palette.cardCornerDp),
+        color = palette.card,
+        border = BorderStroke(palette.borderWidthDp, palette.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "CHORD SYNTH PAD · TAP TO HEAR",
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                color = palette.inkTertiary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                chords.forEach { chord ->
+                    val playing = activeChord == chord
+                    val bg by animateColorAsState(
+                        targetValue = if (playing) palette.accentSolid else palette.softSurface,
+                        label = "chordBg$chord"
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = bg,
+                        border = if (playing) null else BorderStroke(palette.borderWidthDp, palette.border),
+                        modifier = Modifier.bounceClick(scaleDown = 0.88f) { onPlayChord(chord) }
+                    ) {
+                        Text(
+                            text = chord,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (playing) palette.onAccentSolid else palette.inkPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            progressions.forEach { prog ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = prog.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            text = prog.chords.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                            color = palette.inkSecondary
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.softSurface,
+                            border = BorderStroke(palette.borderWidthDp, palette.border),
+                            modifier = Modifier.bounceClick { onPlayProgression(prog) }
+                        ) {
+                            Text(
+                                text = "Preview",
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                color = palette.inkPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.accentSolid,
+                            modifier = Modifier.bounceClick { onInsertProgression(prog) }
+                        ) {
+                            Text(
+                                text = "+ Insert",
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                color = palette.onAccentSolid,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TypographyCustomizerSheet(
     preferences: AppPreferences,
+    onThemeStyleChange: (AppThemeStyle) -> Unit,
     onFontChoiceChange: (EditorFontChoice) -> Unit,
     onFontSizeChange: (Int) -> Unit,
     onLineSpacingChange: (LineSpacingChoice) -> Unit,
     onTextAlignChange: (LyricAlignChoice) -> Unit,
     onToggleSoundEffects: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 22.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Typography & Feel",
+            text = "Theme & Typography",
             style = MaterialTheme.typography.titleLarge,
-            color = InkPrimary
+            color = palette.inkPrimary
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("FONT FAMILY", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = InkTertiary)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("THEME", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = palette.inkTertiary)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AppThemeStyle.entries.forEach { style ->
+                    val selected = preferences.themeStyle == style
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) palette.accentSolid else palette.softSurface,
+                        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
+                        modifier = Modifier.bounceClick { onThemeStyleChange(style) }
+                    ) {
+                        Text(
+                            text = style.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) palette.onAccentSolid else palette.inkPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("FONT FAMILY", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = palette.inkTertiary)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1456,8 +1651,8 @@ private fun TypographyCustomizerSheet(
                     val selected = preferences.fontChoice == choice
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = if (selected) Obsidian else SoftSurface,
-                        border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+                        color = if (selected) palette.accentSolid else palette.softSurface,
+                        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
                         modifier = Modifier.bounceClick { onFontChoiceChange(choice) }
                     ) {
                         Text(
@@ -1466,7 +1661,7 @@ private fun TypographyCustomizerSheet(
                                 fontFamily = choice.fontFamily,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = if (selected) CardWhite else InkPrimary,
+                            color = if (selected) palette.onAccentSolid else palette.inkPrimary,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                         )
                     }
@@ -1480,32 +1675,32 @@ private fun TypographyCustomizerSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("TEXT SIZE", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = InkTertiary)
-                Text("${preferences.fontSizeSp} sp", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                Text("TEXT SIZE", style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp), color = palette.inkTertiary)
+                Text("${preferences.fontSizeSp} sp", style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
                     shape = CircleShape,
-                    color = SoftSurface,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.softSurface,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(38.dp)
                         .bounceClick { onFontSizeChange(preferences.fontSizeSp - 1) }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Smaller font", tint = InkPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Remove, contentDescription = "Smaller font", tint = palette.inkPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
                 Surface(
                     shape = CircleShape,
-                    color = SoftSurface,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.softSurface,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(38.dp)
                         .bounceClick { onFontSizeChange(preferences.fontSizeSp + 1) }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Larger font", tint = InkPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "Larger font", tint = palette.inkPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1516,10 +1711,9 @@ private fun TypographyCustomizerSheet(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LineSpacingChoice.entries.forEach { spacing ->
-                val selected = preferences.lineSpacing == spacing
                 SmallControlPill(
                     label = spacing.label,
-                    selected = selected,
+                    selected = preferences.lineSpacing == spacing,
                     onClick = { onLineSpacingChange(spacing) },
                     modifier = Modifier.weight(1f)
                 )
@@ -1560,6 +1754,7 @@ private fun ShareExportSheet(
     onShareLyricsOnly: () -> Unit,
     onCopyClipboard: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1570,7 +1765,7 @@ private fun ShareExportSheet(
         Text(
             text = "Share & Export",
             style = MaterialTheme.typography.titleLarge,
-            color = InkPrimary
+            color = palette.inkPrimary
         )
 
         if (hasAudio) {
@@ -1621,10 +1816,11 @@ private fun ShareOptionRow(
     onClick: () -> Unit,
     isPrimary: Boolean = false
 ) {
+    val palette = LocalStudioPalette.current
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isPrimary) Obsidian else SoftSurface,
-        border = if (isPrimary) null else BorderStroke(1.dp, HairlineBorder),
+        shape = RoundedCornerShape(palette.cardCornerDp),
+        color = if (isPrimary) palette.accentSolid else palette.softSurface,
+        border = if (isPrimary) null else BorderStroke(palette.borderWidthDp, palette.border),
         modifier = Modifier
             .fillMaxWidth()
             .bounceClick(onClick = onClick)
@@ -1636,7 +1832,7 @@ private fun ShareOptionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (isPrimary) CardWhite else InkPrimary,
+                tint = if (isPrimary) palette.onAccentSolid else palette.inkPrimary,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(14.dp))
@@ -1644,12 +1840,12 @@ private fun ShareOptionRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                    color = if (isPrimary) CardWhite else InkPrimary
+                    color = if (isPrimary) palette.onAccentSolid else palette.inkPrimary
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isPrimary) CardWhite.copy(alpha = 0.68f) else InkSecondary
+                    color = if (isPrimary) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkSecondary
                 )
             }
         }
@@ -1662,16 +1858,17 @@ private fun ToolToggleChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) Obsidian else CardWhite,
-        border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+        color = if (selected) palette.accentSolid else palette.card,
+        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
         modifier = Modifier.bounceClick(onClick = onClick)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-            color = if (selected) CardWhite else InkSecondary,
+            color = if (selected) palette.onAccentSolid else palette.inkSecondary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
@@ -1695,6 +1892,7 @@ private fun MonochromeAudioDock(
     onCycleSpeed: () -> Unit,
     onDeleteAudioTap: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     val activeTake = draft.activeTake
     val hasClip = activeTake != null
     val totalMs = when {
@@ -1715,8 +1913,8 @@ private fun MonochromeAudioDock(
 
     Surface(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = CardWhite,
-        border = BorderStroke(1.dp, HairlineBorder),
+        color = palette.card,
+        border = BorderStroke(palette.borderWidthDp, palette.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1745,13 +1943,13 @@ private fun MonochromeAudioDock(
                         PulseRecordOrb(isRecording = true)
                         Spacer(modifier = Modifier.width(6.dp))
                     } else if (isPlaying) {
-                        AnimatedEqualizerBars(isActive = true, color = Obsidian)
+                        AnimatedEqualizerBars(isActive = true, color = palette.accentSolid)
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
                         text = formatClockDurationMs(currentMs),
                         style = CompactTimerTextStyle,
-                        color = if (isRecording) RecordingCoral else InkPrimary
+                        color = if (isRecording) palette.recColor else palette.inkPrimary
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     WaveformScrubber(
@@ -1766,7 +1964,7 @@ private fun MonochromeAudioDock(
                     Text(
                         text = if (isRecording) "REC" else formatClockDurationMs(totalMs),
                         style = CompactTimerTextStyle,
-                        color = if (isRecording) RecordingCoral else InkTertiary
+                        color = if (isRecording) palette.recColor else palette.inkTertiary
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1778,7 +1976,7 @@ private fun MonochromeAudioDock(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val recBg by animateColorAsState(
-                    targetValue = if (isRecording) RecordingCoral else Obsidian,
+                    targetValue = if (isRecording) palette.recColor else palette.accentSolid,
                     label = "recBg"
                 )
                 Box(
@@ -1802,7 +2000,7 @@ private fun MonochromeAudioDock(
                             Icon(
                                 imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
                                 contentDescription = if (isRecording) "Stop recording" else "Record",
-                                tint = CardWhite,
+                                tint = palette.onAccentSolid,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1816,7 +2014,7 @@ private fun MonochromeAudioDock(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = CardWhite
+                                color = palette.onAccentSolid
                             )
                         }
                     }
@@ -1824,16 +2022,16 @@ private fun MonochromeAudioDock(
 
                 val playBg by animateColorAsState(
                     targetValue = when {
-                        !hasClip || isRecording -> WarmSand
-                        isPlaying -> Obsidian
-                        else -> SoftSurface
+                        !hasClip || isRecording -> palette.warmSand
+                        isPlaying -> palette.accentSolid
+                        else -> palette.softSurface
                     },
                     label = "playBg"
                 )
                 Surface(
                     shape = CircleShape,
                     color = playBg,
-                    border = if (hasClip && !isPlaying && !isRecording) BorderStroke(1.dp, HairlineBorder) else null,
+                    border = if (hasClip && !isPlaying && !isRecording) BorderStroke(palette.borderWidthDp, palette.border) else null,
                     modifier = Modifier
                         .size(44.dp)
                         .bounceClick(enabled = hasClip && !isRecording, onClick = onPlayPauseTap)
@@ -1843,9 +2041,9 @@ private fun MonochromeAudioDock(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
                             tint = when {
-                                !hasClip || isRecording -> InkTertiary
-                                isPlaying -> CardWhite
-                                else -> InkPrimary
+                                !hasClip || isRecording -> palette.inkTertiary
+                                isPlaying -> palette.onAccentSolid
+                                else -> palette.inkPrimary
                             },
                             modifier = Modifier.size(21.dp)
                         )
@@ -1854,8 +2052,8 @@ private fun MonochromeAudioDock(
 
                 Surface(
                     shape = CircleShape,
-                    color = if (playbackState.isLooping) Obsidian else SoftSurface,
-                    border = if (playbackState.isLooping) null else BorderStroke(1.dp, HairlineBorder),
+                    color = if (playbackState.isLooping) palette.accentSolid else palette.softSurface,
+                    border = if (playbackState.isLooping) null else BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(44.dp)
                         .bounceClick(enabled = hasClip && !isRecording, onClick = onToggleLoop)
@@ -1865,9 +2063,9 @@ private fun MonochromeAudioDock(
                             imageVector = Icons.Rounded.Repeat,
                             contentDescription = "Loop",
                             tint = when {
-                                !hasClip || isRecording -> InkTertiary
-                                playbackState.isLooping -> CardWhite
-                                else -> InkPrimary
+                                !hasClip || isRecording -> palette.inkTertiary
+                                playbackState.isLooping -> palette.onAccentSolid
+                                else -> palette.inkPrimary
                             },
                             modifier = Modifier.size(18.dp)
                         )
@@ -1877,8 +2075,8 @@ private fun MonochromeAudioDock(
                 if (hasClip && !isRecording) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = SoftSurface,
-                        border = BorderStroke(1.dp, HairlineBorder),
+                        color = palette.softSurface,
+                        border = BorderStroke(palette.borderWidthDp, palette.border),
                         modifier = Modifier
                             .height(44.dp)
                             .bounceClick(onClick = onCycleSpeed)
@@ -1890,15 +2088,15 @@ private fun MonochromeAudioDock(
                             Text(
                                 text = "${playbackState.playbackSpeed}x",
                                 style = CompactTimerTextStyle,
-                                color = InkPrimary
+                                color = palette.inkPrimary
                             )
                         }
                     }
 
                     Surface(
                         shape = CircleShape,
-                        color = SoftSurface,
-                        border = BorderStroke(1.dp, HairlineBorder),
+                        color = palette.softSurface,
+                        border = BorderStroke(palette.borderWidthDp, palette.border),
                         modifier = Modifier
                             .size(44.dp)
                             .bounceClick(onClick = onDeleteAudioTap)
@@ -1907,7 +2105,7 @@ private fun MonochromeAudioDock(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete take",
-                                tint = InkSecondary,
+                                tint = palette.inkSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1926,6 +2124,7 @@ private fun TakeSelectorRow(
     onSelectTake: (String) -> Unit,
     onAddNewTakeTap: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1937,8 +2136,8 @@ private fun TakeSelectorRow(
             val selected = take.id == activeTakeId
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = if (selected) Obsidian else CardWhite,
-                border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+                color = if (selected) palette.accentSolid else palette.card,
+                border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
                 modifier = Modifier.bounceClick(enabled = !isRecording) {
                     onSelectTake(take.id)
                 }
@@ -1950,13 +2149,13 @@ private fun TakeSelectorRow(
                     Text(
                         text = "Take ${index + 1}",
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = if (selected) CardWhite else InkPrimary
+                        color = if (selected) palette.onAccentSolid else palette.inkPrimary
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = formatClockDurationMs(take.durationMs),
                         style = CompactTimerTextStyle.copy(fontSize = 11.sp),
-                        color = if (selected) CardWhite.copy(alpha = 0.72f) else InkTertiary
+                        color = if (selected) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkTertiary
                     )
                 }
             }
@@ -1964,8 +2163,8 @@ private fun TakeSelectorRow(
 
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = CardWhite,
-            border = BorderStroke(1.dp, HairlineBorder),
+            color = palette.card,
+            border = BorderStroke(palette.borderWidthDp, palette.border),
             modifier = Modifier.bounceClick(enabled = !isRecording, onClick = onAddNewTakeTap)
         ) {
             Row(
@@ -1975,14 +2174,14 @@ private fun TakeSelectorRow(
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "New take",
-                    tint = InkPrimary,
+                    tint = palette.inkPrimary,
                     modifier = Modifier.size(13.dp)
                 )
                 Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = "New Take",
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
             }
         }
@@ -1997,10 +2196,11 @@ private fun MetronomeCard(
     onTapTempo: () -> Unit,
     onToggleMetronome: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = CardWhite,
-        border = BorderStroke(1.dp, HairlineBorder),
+        shape = RoundedCornerShape(palette.cardCornerDp),
+        color = palette.card,
+        border = BorderStroke(palette.borderWidthDp, palette.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -2016,7 +2216,7 @@ private fun MetronomeCard(
                             fontSize = 11.sp,
                             letterSpacing = 0.6.sp
                         ),
-                        color = InkTertiary
+                        color = palette.inkTertiary
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.Bottom) {
@@ -2026,13 +2226,13 @@ private fun MetronomeCard(
                                 fontSize = 26.sp,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = InkPrimary
+                            color = palette.inkPrimary
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "BPM",
                             style = MaterialTheme.typography.labelMedium,
-                            color = InkSecondary,
+                            color = palette.inkSecondary,
                             modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
@@ -2056,9 +2256,9 @@ private fun MetronomeCard(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        isActiveBeat && beat == 1 -> RecordingCoral
-                                        isActiveBeat -> Obsidian
-                                        else -> WarmSand
+                                        isActiveBeat && beat == 1 -> palette.recColor
+                                        isActiveBeat -> palette.accentSolid
+                                        else -> palette.warmSand
                                     }
                                 )
                         )
@@ -2075,33 +2275,33 @@ private fun MetronomeCard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = SoftSurface,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.softSurface,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(40.dp)
                         .bounceClick { onAdjustBpm(-2) }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease BPM", tint = InkPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease BPM", tint = palette.inkPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
                 Surface(
                     shape = CircleShape,
-                    color = SoftSurface,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.softSurface,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .size(40.dp)
                         .bounceClick { onAdjustBpm(+2) }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Increase BPM", tint = InkPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "Increase BPM", tint = palette.inkPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = SoftSurface,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.softSurface,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
@@ -2111,16 +2311,16 @@ private fun MetronomeCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = InkPrimary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tap Tempo", style = MaterialTheme.typography.labelMedium, color = InkPrimary)
+                        Text("Tap Tempo", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = if (metronomeState.isRunning) Obsidian else SoftSurface,
-                    border = if (metronomeState.isRunning) null else BorderStroke(1.dp, HairlineBorder),
+                    color = if (metronomeState.isRunning) palette.accentSolid else palette.softSurface,
+                    border = if (metronomeState.isRunning) null else BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
@@ -2133,14 +2333,14 @@ private fun MetronomeCard(
                         Icon(
                             imageVector = if (metronomeState.isRunning) Icons.Rounded.Stop else Icons.Rounded.Check,
                             contentDescription = null,
-                            tint = if (metronomeState.isRunning) CardWhite else InkPrimary,
+                            tint = if (metronomeState.isRunning) palette.onAccentSolid else palette.inkPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = if (metronomeState.isRunning) "Click On" else "Click Off",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (metronomeState.isRunning) CardWhite else InkPrimary
+                            color = if (metronomeState.isRunning) palette.onAccentSolid else palette.inkPrimary
                         )
                     }
                 }
@@ -2157,10 +2357,11 @@ private fun SmallControlPill(
     modifier: Modifier = Modifier,
     isDestructive: Boolean = false
 ) {
+    val palette = LocalStudioPalette.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) Obsidian else CardWhite,
-        border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
+        color = if (selected) palette.accentSolid else palette.card,
+        border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
         modifier = modifier
             .height(34.dp)
             .bounceClick(onClick = onClick)
@@ -2170,9 +2371,9 @@ private fun SmallControlPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                 color = when {
-                    isDestructive -> RecordingCoral
-                    selected -> CardWhite
-                    else -> InkPrimary
+                    isDestructive -> palette.recColor
+                    selected -> palette.onAccentSolid
+                    else -> palette.inkPrimary
                 },
                 maxLines = 1
             )
@@ -2183,7 +2384,7 @@ private fun SmallControlPill(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun EditorStudioPreview() {
-    LyricPadTheme {
+    LyricPadTheme(themeStyle = AppThemeStyle.CRED_NOIR) {
         val take1 = AudioTake(
             id = "t1",
             fileName = "t1.m4a",
@@ -2225,12 +2426,17 @@ private fun EditorStudioPreview() {
             onRedo = {},
             onInsertSectionTag = {},
             onInsertChordTag = {},
+            onAppendRhymeWord = {},
+            onPlayChordPad = {},
+            onPlayProgression = {},
+            onInsertProgression = {},
             onToggleSyllables = {},
             onToggleRhymes = {},
             onToggleTeleprompter = {},
             onTogglePin = {},
             onSongKeyChange = {},
             onAdjustCapo = {},
+            onThemeStyleChange = {},
             onFontChoiceChange = {},
             onFontSizeChange = {},
             onLineSpacingChange = {},

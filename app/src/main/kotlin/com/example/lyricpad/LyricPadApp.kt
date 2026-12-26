@@ -2,10 +2,12 @@ package com.example.lyricpad
 
 import android.app.Application
 import com.example.lyricpad.audio.AudioFileStore
+import com.example.lyricpad.audio.ChordSynthEngine
 import com.example.lyricpad.audio.MetronomeEngine
 import com.example.lyricpad.audio.SoundEffectsEngine
 import com.example.lyricpad.audio.VoiceMemoPlayer
 import com.example.lyricpad.audio.VoiceMemoRecorder
+import com.example.lyricpad.data.CloudVaultManager
 import com.example.lyricpad.data.DraftRepository
 import com.example.lyricpad.data.PreferencesStore
 import com.example.lyricpad.data.local.LyricPadDatabaseHelper
@@ -26,9 +28,16 @@ class AppContainer(application: Application) {
         store = draftStore,
         audioFileStore = audioFileStore
     )
+    val cloudVaultManager = CloudVaultManager(
+        context = application,
+        draftStore = draftStore,
+        audioFileStore = audioFileStore,
+        preferencesStore = preferencesStore
+    )
     val voiceMemoRecorder = VoiceMemoRecorder(application, audioFileStore)
     val voiceMemoPlayer = VoiceMemoPlayer(application, audioFileStore)
     val metronomeEngine = MetronomeEngine()
+    val chordSynthEngine = ChordSynthEngine()
 }
 
 class LyricPadApp : Application() {

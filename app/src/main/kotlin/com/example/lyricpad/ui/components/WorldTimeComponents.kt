@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -21,6 +22,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,27 +57,25 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.lyricpad.data.model.Draft
-import com.example.lyricpad.ui.theme.AmberDot
-import com.example.lyricpad.ui.theme.CardWhite
-import com.example.lyricpad.ui.theme.HairlineBorder
-import com.example.lyricpad.ui.theme.InkPrimary
-import com.example.lyricpad.ui.theme.InkSecondary
-import com.example.lyricpad.ui.theme.InkTertiary
-import com.example.lyricpad.ui.theme.Obsidian
-import com.example.lyricpad.ui.theme.PaperCanvas
-import com.example.lyricpad.ui.theme.RecordingCoral
+import com.example.lyricpad.ui.theme.LocalStudioPalette
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 fun Modifier.bounceClick(
     enabled: Boolean = true,
@@ -114,16 +114,17 @@ fun MicroToastPill(
     message: String?,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     AnimatedVisibility(
         visible = !message.isNullOrBlank(),
-        enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = 420f)) { -it } + fadeIn(),
+        enter = slideInVertically(spring(dampingRatio = 0.68f, stiffness = 420f)) { -it } + fadeIn(),
         exit = slideOutVertically(tween(200)) { -it } + fadeOut(),
         modifier = modifier
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Obsidian,
-            shadowElevation = 6.dp
+            color = palette.accentSolid,
+            shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -133,13 +134,13 @@ fun MicroToastPill(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(AmberDot)
+                        .background(palette.highlightDot)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = message.orEmpty(),
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = CardWhite
+                    color = palette.onAccentSolid
                 )
             }
         }
@@ -152,21 +153,67 @@ fun CelebrationRipple(
     modifier: Modifier = Modifier
 ) {
     if (triggerKey <= 0) return
+    val palette = LocalStudioPalette.current
     val progress = remember(triggerKey) { Animatable(0f) }
     LaunchedEffect(triggerKey) {
         progress.snapTo(0f)
-        progress.animateTo(1f, animationSpec = tween(550, easing = FastOutSlowInEasing))
+        progress.animateTo(1f, animationSpec = tween(680, easing = FastOutSlowInEasing))
     }
 
     if (progress.value < 0.99f) {
-        val scale = 0.8f + (progress.value * 1.6f)
-        val alpha = (1f - progress.value).coerceIn(0f, 1f)
+        val p = progress.value
+        val alpha = (1f - p).coerceIn(0f, 1f)
+        Canvas(modifier = modifier.size(120.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                color = palette.accentSolid.copy(alpha = alpha * 0.8f),
+                radius = 22.dp.toPx() + (38.dp.toPx() * p),
+                center = center,
+                style = Stroke(width = 2.dp.toPx())
+            )
+            // 10 radiating geometric particles
+            val particleCount = 10
+            for (i in 0 until particleCount) {
+                val angle = (2.0 * PI * i) / particleCount
+                val dist = 24.dp.toPx() + (34.dp.toPx() * p)
+                val px = center.x + (cos(angle) * dist).toFloat()
+                val py = center.y + (sin(angle) * dist).toFloat()
+                drawCircle(
+                    color = (if (i % 2 == 0) palette.highlightDot else palette.accentSolid).copy(alpha = alpha),
+                    radius = (3.5.dp.toPx() * (1f - p * 0.6f)).coerceAtLeast(1f),
+                    center = Offset(px, py)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun BreathingStudioAura(
+    isActive: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "aura")
+    val rotation by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing)),
+        label = "auraRot"
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "auraPulse"
+    )
+
+    if (isActive) {
         Box(
             modifier = modifier
-                .size(56.dp)
-                .scale(scale)
-                .alpha(alpha)
-                .border(2.dp, Obsidian, CircleShape)
+                .scale(pulse)
+                .graphicsLayer { rotationZ = rotation }
+                .border(1.2.dp, color.copy(alpha = 0.35f), CircleShape)
         )
     }
 }
@@ -177,21 +224,22 @@ fun OverlappingSquircleStack(
     onDraftClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     val items = drafts.take(5)
     if (items.isEmpty()) return
 
     val shades = listOf(
-        Color(0xFF1A1A1A),
-        Color(0xFF424240),
-        Color(0xFF70706C),
-        Color(0xFF9E9E98),
-        Color(0xFFC8C8C2)
+        palette.accentSolid,
+        palette.inkPrimary.copy(alpha = 0.8f),
+        palette.inkSecondary,
+        palette.inkTertiary,
+        palette.warmSand
     )
 
     Box(modifier = modifier.height(38.dp)) {
         items.forEachIndexed { index, draft ->
-            val bg = if (draft.hasAudio) shades[index % shades.size] else Color(0xFFE4E4E0)
-            val textColor = if (draft.hasAudio) CardWhite else InkPrimary
+            val bg = if (draft.hasAudio) shades[index % shades.size] else palette.softSurface
+            val textColor = if (draft.hasAudio) palette.onAccentSolid else palette.inkPrimary
             val initials = draft.displayTitle()
                 .trim()
                 .take(2)
@@ -206,7 +254,7 @@ fun OverlappingSquircleStack(
                     .size(36.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(bg)
-                    .border(2.dp, PaperCanvas, RoundedCornerShape(11.dp))
+                    .border(2.dp, palette.canvas, RoundedCornerShape(11.dp))
                     .bounceClick(scaleDown = 0.88f) { onDraftClick(draft.id) }
             ) {
                 Text(
@@ -224,7 +272,7 @@ fun OverlappingSquircleStack(
                             .padding(4.dp)
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(AmberDot)
+                            .background(palette.highlightDot)
                     )
                 }
             }
@@ -240,13 +288,14 @@ fun SlidingPillToggle(
     onSelect: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     BoxWithConstraints(
         modifier = modifier
             .height(36.dp)
             .width(142.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(CardWhite)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+            .background(palette.card)
+            .border(palette.borderWidthDp, palette.border, RoundedCornerShape(18.dp))
             .padding(3.dp)
     ) {
         val halfWidth = maxWidth / 2
@@ -265,7 +314,7 @@ fun SlidingPillToggle(
                 .width(halfWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(15.dp))
-                .background(Obsidian)
+                .background(palette.accentSolid)
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -282,7 +331,7 @@ fun SlidingPillToggle(
                 Text(
                     text = leftLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (!isRightSelected) CardWhite else InkSecondary
+                    color = if (!isRightSelected) palette.onAccentSolid else palette.inkSecondary
                 )
             }
             Box(
@@ -298,7 +347,7 @@ fun SlidingPillToggle(
                 Text(
                     text = rightLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isRightSelected) CardWhite else InkSecondary
+                    color = if (isRightSelected) palette.onAccentSolid else palette.inkSecondary
                 )
             }
         }
@@ -317,6 +366,7 @@ fun FloatingThreeCircleDock(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -325,12 +375,12 @@ fun FloatingThreeCircleDock(
         destinations.forEachIndexed { index, dest ->
             val selected = index == selectedIndex
             val bgColor by animateColorAsState(
-                targetValue = if (selected) Obsidian else CardWhite,
+                targetValue = if (selected) palette.accentSolid else palette.card,
                 animationSpec = tween(220),
                 label = "dockBg$index"
             )
             val iconColor by animateColorAsState(
-                targetValue = if (selected) CardWhite else InkPrimary,
+                targetValue = if (selected) palette.onAccentSolid else palette.inkPrimary,
                 animationSpec = tween(220),
                 label = "dockTint$index"
             )
@@ -346,8 +396,8 @@ fun FloatingThreeCircleDock(
             Surface(
                 shape = CircleShape,
                 color = bgColor,
-                border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
-                shadowElevation = if (selected) 7.dp else 2.dp,
+                border = if (selected) null else BorderStroke(palette.borderWidthDp, palette.border),
+                shadowElevation = if (selected) 8.dp else 2.dp,
                 modifier = Modifier
                     .size(50.dp)
                     .scale(scale)
@@ -381,6 +431,7 @@ fun RollingSecondsDrum(
     isLive: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     val sec = (totalSeconds.coerceAtLeast(0)) % 60
     val prev = if (sec == 0) 59 else sec - 1
     val next = (sec + 1) % 60
@@ -395,7 +446,7 @@ fun RollingSecondsDrum(
                 fontSize = 18.sp,
                 fontFeatureSettings = "tnum"
             ),
-            color = InkTertiary.copy(alpha = 0.45f)
+            color = palette.inkTertiary.copy(alpha = 0.45f)
         )
         AnimatedContent(
             targetState = sec,
@@ -414,7 +465,7 @@ fun RollingSecondsDrum(
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = if (isLive) RecordingCoral else InkPrimary
+                color = if (isLive) palette.recColor else palette.inkPrimary
             )
         }
         Text(
@@ -423,7 +474,7 @@ fun RollingSecondsDrum(
                 fontSize = 18.sp,
                 fontFeatureSettings = "tnum"
             ),
-            color = InkTertiary.copy(alpha = 0.3f)
+            color = palette.inkTertiary.copy(alpha = 0.3f)
         )
     }
 }
@@ -432,7 +483,7 @@ fun RollingSecondsDrum(
 fun AnimatedNumberText(
     number: Int,
     suffix: String = "",
-    style: androidx.compose.ui.text.TextStyle,
+    style: TextStyle,
     color: Color
 ) {
     AnimatedContent(
@@ -500,15 +551,16 @@ fun PulseRecordOrb(
     isRecording: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     val infinite = rememberInfiniteTransition(label = "recPulse")
     val ringScale by infinite.animateFloat(
         initialValue = 1f,
-        targetValue = 1.55f,
+        targetValue = 1.6f,
         animationSpec = infiniteRepeatable(tween(820), RepeatMode.Restart),
         label = "ringScale"
     )
     val ringAlpha by infinite.animateFloat(
-        initialValue = 0.5f,
+        initialValue = 0.55f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(tween(820), RepeatMode.Restart),
         label = "ringAlpha"
@@ -524,14 +576,14 @@ fun PulseRecordOrb(
                     .size(14.dp)
                     .scale(ringScale)
                     .clip(CircleShape)
-                    .background(RecordingCoral.copy(alpha = ringAlpha))
+                    .background(palette.recColor.copy(alpha = ringAlpha))
             )
         }
         Box(
             modifier = Modifier
                 .size(10.dp)
                 .clip(CircleShape)
-                .background(if (isRecording) RecordingCoral else InkPrimary)
+                .background(if (isRecording) palette.recColor else palette.inkPrimary)
         )
     }
 }

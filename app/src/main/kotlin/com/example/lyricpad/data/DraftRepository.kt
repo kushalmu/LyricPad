@@ -227,6 +227,10 @@ class DraftRepository(
         audioFileStore?.cleanupOrphanedFiles(referenced)
     }
 
+    fun notifyExternalChange() {
+        notifyChanged()
+    }
+
     private fun notifyChanged() {
         changeVersion.value += 1L
     }

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.lyricpad.audio.AudioPlayerController
 import com.example.lyricpad.audio.AudioRecorderController
+import com.example.lyricpad.audio.ChordProgression
+import com.example.lyricpad.audio.ChordSynthEngine
 import com.example.lyricpad.audio.MetronomeEngine
 import com.example.lyricpad.audio.MetronomeState
 import com.example.lyricpad.audio.PlaybackState
@@ -17,7 +19,9 @@ import com.example.lyricpad.data.LineSpacingChoice
 import com.example.lyricpad.data.LyricAlignChoice
 import com.example.lyricpad.data.PreferencesStore
 import com.example.lyricpad.data.model.Draft
+import com.example.lyricpad.ui.theme.AppThemeStyle
 import com.example.lyricpad.util.LineRhymeInfo
+import com.example.lyricpad.util.OfflineRhymeSuggester
 import com.example.lyricpad.util.RhymeDetector
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,6 +56,8 @@ data class EditorUiState(
     val showSyllables: Boolean = false,
     val showRhymes: Boolean = false,
     val rhymeAnalysis: List<LineRhymeInfo> = emptyList(),
+    val rhymeSuggestions: Pair<String, List<String>>? = null,
+    val activePlayingChord: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val isTeleprompterActive: Boolean = false,
@@ -72,6 +78,7 @@ class EditorViewModel(
     private val recorder: AudioRecorderController,
     private val player: AudioPlayerController,
     private val metronome: MetronomeEngine = MetronomeEngine(),
+    private val chordSynth: ChordSynthEngine = ChordSynthEngine(),
     private val preferencesStore: PreferencesStore? = null,
     private val soundEffects: SoundEffectsEngine? = null,
     private val autosaveDebounceMs: Long = 500L
@@ -90,6 +97,7 @@ class EditorViewModel(
         val showSyllables: Boolean = false,
         val showRhymes: Boolean = false,
         val rhymeAnalysis: List<LineRhymeInfo> = emptyList(),
+        val rhymeSuggestions: Pair<String, List<String>>? = null,
         val canUndo: Boolean = false,
         val canRedo: Boolean = false,
         val isTeleprompterActive: Boolean = false,
@@ -112,13 +120,27 @@ class EditorViewModel(
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
 
-    val uiState: StateFlow<EditorUiState> = combine(
-        fields,
+    private val engineFlow = combine(
         recorder.state,
         player.state,
         metronome.state,
+        chordSynth.activeChord
+    ) { rec, play, metro, chord ->
+        EngineSnapshot(rec, play, metro, chord)
+    }
+
+    private data class EngineSnapshot(
+        val rec: RecordingState,
+        val play: PlaybackState,
+        val metro: MetronomeState,
+        val chord: String?
+    )
+
+    val uiState: StateFlow<EditorUiState> = combine(
+        fields,
+        engineFlow,
         prefsFlow
-    ) { local, recState, playState, metroState, prefs ->
+    ) { local, engine, prefs ->
         EditorUiState(
             draft = local.draft,
             title = local.title,
@@ -132,13 +154,15 @@ class EditorViewModel(
             showSyllables = local.showSyllables,
             showRhymes = local.showRhymes,
             rhymeAnalysis = local.rhymeAnalysis,
+            rhymeSuggestions = local.rhymeSuggestions,
+            activePlayingChord = engine.chord,
             canUndo = local.canUndo,
             canRedo = local.canRedo,
             isTeleprompterActive = local.isTeleprompterActive,
             preferences = prefs,
-            recordingState = recState,
-            playbackState = playState,
-            metronomeState = metroState,
+            recordingState = engine.rec,
+            playbackState = engine.play,
+            metronomeState = engine.metro,
             toastMessage = local.toastMessage,
             celebrationTick = local.celebrationTick,
             showReplaceAudioDialog = local.showReplaceAudioDialog,
@@ -163,6 +187,7 @@ class EditorViewModel(
                 songKey = loaded.songKey,
                 capo = loaded.capo,
                 rhymeAnalysis = RhymeDetector.analyzeLines(loaded.lyrics),
+                rhymeSuggestions = OfflineRhymeSuggester.suggestForLastLine(loaded.lyrics),
                 isLoaded = true,
                 saveStatus = if (loaded.isMeaningfullyEmpty()) SaveStatus.IDLE else SaveStatus.SAVED
             )
@@ -184,7 +209,8 @@ class EditorViewModel(
         val next = !fields.value.showRhymes
         fields.value = fields.value.copy(
             showRhymes = next,
-            rhymeAnalysis = if (next) RhymeDetector.analyzeLines(fields.value.lyrics) else fields.value.rhymeAnalysis
+            rhymeAnalysis = if (next) RhymeDetector.analyzeLines(fields.value.lyrics) else fields.value.rhymeAnalysis,
+            rhymeSuggestions = if (next) OfflineRhymeSuggester.suggestForLastLine(fields.value.lyrics) else null
         )
     }
 
@@ -209,9 +235,11 @@ class EditorViewModel(
             }
             redoStack.clear()
         }
+        val showRhymes = fields.value.showRhymes
         fields.value = fields.value.copy(
             lyrics = newLyrics,
-            rhymeAnalysis = if (fields.value.showRhymes) RhymeDetector.analyzeLines(newLyrics) else fields.value.rhymeAnalysis,
+            rhymeAnalysis = if (showRhymes) RhymeDetector.analyzeLines(newLyrics) else fields.value.rhymeAnalysis,
+            rhymeSuggestions = if (showRhymes) OfflineRhymeSuggester.suggestForLastLine(newLyrics) else null,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty(),
             saveStatus = SaveStatus.SAVING
@@ -256,8 +284,35 @@ class EditorViewModel(
         onLyricsChange("$current$spacer[$chord] ")
     }
 
+    fun onAppendRhymeWord(word: String) {
+        if (!fields.value.isLoaded) return
+        soundEffects?.play(UiSound.POP)
+        val current = fields.value.lyrics
+        val prefix = if (current.isEmpty() || current.endsWith("\n")) "" else "\n"
+        onLyricsChange("$current$prefix$word ")
+    }
+
+    fun onPlayChordPad(chord: String) {
+        chordSynth.playChord(chord)
+    }
+
+    fun onPlayProgression(progression: ChordProgression) {
+        chordSynth.playProgression(progression.chords, fields.value.bpm)
+    }
+
+    fun onInsertProgression(progression: ChordProgression) {
+        if (!fields.value.isLoaded) return
+        soundEffects?.play(UiSound.POP)
+        val line = progression.chords.joinToString("  ") { "[$it]" }
+        val current = fields.value.lyrics
+        val prefix = if (current.isEmpty() || current.endsWith("\n")) "" else "\n"
+        onLyricsChange("$current$prefix$line\n")
+        showToast("Inserted ${progression.name}")
+    }
+
     fun onSongKeyChange(key: String) {
         soundEffects?.play(UiSound.TAP)
+        chordSynth.playChord(key)
         fields.value = fields.value.copy(songKey = key, saveStatus = SaveStatus.SAVING)
         scheduleAutosave()
     }
@@ -287,6 +342,11 @@ class EditorViewModel(
     fun onToggleMetronome() {
         soundEffects?.play(UiSound.POP)
         metronome.toggle(fields.value.bpm)
+    }
+
+    fun onThemeStyleChange(style: AppThemeStyle) {
+        soundEffects?.play(UiSound.POP)
+        preferencesStore?.setThemeStyle(style)
     }
 
     fun onFontChoiceChange(choice: EditorFontChoice) {
@@ -459,6 +519,7 @@ class EditorViewModel(
         isDeletedByUser = true
         autosaveJob?.cancel()
         metronome.stop()
+        chordSynth.stop()
         fields.value = fields.value.copy(showDeleteDraftDialog = false)
         if (recorder.state.value.isRecording && recorder.state.value.draftId == draftId) {
             recorder.stopRecording()
@@ -473,6 +534,7 @@ class EditorViewModel(
     fun onAppBackgrounded() {
         if (isDeletedByUser) return
         metronome.stop()
+        chordSynth.stop()
         if (recorder.state.value.isRecording && recorder.state.value.draftId == draftId) {
             stopAndCommitRecording()
         } else {
@@ -482,6 +544,7 @@ class EditorViewModel(
 
     fun onNavigateBack(onReadyToExit: () -> Unit) {
         metronome.stop()
+        chordSynth.stop()
         if (isDeletedByUser) {
             onReadyToExit()
             return
@@ -513,6 +576,7 @@ class EditorViewModel(
 
     private fun startRecordingInternal() {
         player.stop()
+        chordSynth.stop()
         val started = recorder.startRecording(draftId)
         if (started) {
             soundEffects?.play(UiSound.REC_START)
@@ -588,6 +652,7 @@ class EditorViewModel(
 
     override fun onCleared() {
         metronome.stop()
+        chordSynth.stop()
         super.onCleared()
     }
 }

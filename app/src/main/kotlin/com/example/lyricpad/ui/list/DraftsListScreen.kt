@@ -1,5 +1,8 @@
 package com.example.lyricpad.ui.list
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -33,6 +36,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -42,12 +48,14 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WbSunny
@@ -58,6 +66,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -67,6 +76,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,36 +97,36 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lyricpad.audio.SoundEffectsEngine
 import com.example.lyricpad.audio.UiSound
+import com.example.lyricpad.data.CloudVaultManager
+import com.example.lyricpad.data.DraftRepository
 import com.example.lyricpad.data.PreferencesStore
+import com.example.lyricpad.data.VaultStats
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
 import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.ui.components.AnimatedEqualizerBars
 import com.example.lyricpad.ui.components.AnimatedNumberText
+import com.example.lyricpad.ui.components.CloudVaultSheet
 import com.example.lyricpad.ui.components.DockDestination
 import com.example.lyricpad.ui.components.FloatingThreeCircleDock
 import com.example.lyricpad.ui.components.MicroToastPill
 import com.example.lyricpad.ui.components.OverlappingSquircleStack
+import com.example.lyricpad.ui.components.ThemeStudioSheet
 import com.example.lyricpad.ui.components.bounceClick
-import com.example.lyricpad.ui.theme.AmberDot
-import com.example.lyricpad.ui.theme.CardWhite
-import com.example.lyricpad.ui.theme.HairlineBorder
-import com.example.lyricpad.ui.theme.InkPrimary
-import com.example.lyricpad.ui.theme.InkSecondary
-import com.example.lyricpad.ui.theme.InkTertiary
+import com.example.lyricpad.ui.theme.AppThemeStyle
+import com.example.lyricpad.ui.theme.LocalStudioPalette
 import com.example.lyricpad.ui.theme.LyricPadTheme
-import com.example.lyricpad.ui.theme.Obsidian
-import com.example.lyricpad.ui.theme.PaperCanvas
-import com.example.lyricpad.ui.theme.RecordingCoral
-import com.example.lyricpad.ui.theme.SoftSurface
 import com.example.lyricpad.ui.theme.TabularTimerTextStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DraftsListScreen(
     viewModel: DraftsListViewModel,
     preferencesStore: PreferencesStore,
+    cloudVaultManager: CloudVaultManager,
+    draftRepository: DraftRepository,
     soundEffects: SoundEffectsEngine,
     onOpenDraft: (String) -> Unit,
     onCreateNewDraft: () -> Unit,
@@ -124,57 +135,193 @@ fun DraftsListScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by preferencesStore.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    DraftsListContent(
-        uiState = uiState,
-        soundEnabled = prefs.soundEffectsEnabled,
-        onToggleSound = {
-            preferencesStore.toggleSoundEffects()
-            soundEffects.play(UiSound.POP)
-        },
-        onOpenTutorial = {
-            soundEffects.play(UiSound.TAP)
-            onOpenTutorial()
-        },
-        onSearchQueryChange = viewModel::onSearchQueryChange,
-        onFilterChange = {
-            soundEffects.play(UiSound.TAP)
-            viewModel.onFilterChange(it)
-        },
-        onOpenDraft = {
-            soundEffects.play(UiSound.TAP)
-            onOpenDraft(it)
-        },
-        onCreateNewDraft = {
-            soundEffects.play(UiSound.POP)
-            onCreateNewDraft()
-        },
-        onTogglePlayPreview = {
-            soundEffects.play(UiSound.TAP)
-            viewModel.onTogglePlayPreview(it)
-        },
-        onTogglePin = {
-            soundEffects.play(UiSound.SWIPE_SNAP)
-            viewModel.onTogglePin(it)
-        },
-        onDuplicateDraft = {
-            soundEffects.play(UiSound.POP)
-            viewModel.onDuplicateDraft(it)
-        },
-        onDeleteDraft = {
-            soundEffects.play(UiSound.SWIPE_SNAP)
-            viewModel.onDeleteDraft(it)
-        },
-        soundEffects = soundEffects,
-        modifier = modifier
-    )
+    var showThemeSheet by remember { mutableStateOf(false) }
+    var showVaultSheet by remember { mutableStateOf(false) }
+    var vaultStats by remember { mutableStateOf(VaultStats()) }
+    var vaultBusy by remember { mutableStateOf(false) }
+    var vaultCelebration by remember { mutableIntStateOf(0) }
+    var externalToast by remember { mutableStateOf<String?>(null) }
+
+    val showGlobalToast: (String) -> Unit = { msg ->
+        scope.launch {
+            externalToast = msg
+            delay(2000L)
+            if (externalToast == msg) externalToast = null
+        }
+    }
+
+    LaunchedEffect(showVaultSheet) {
+        if (showVaultSheet) {
+            vaultStats = cloudVaultManager.getVaultStats()
+        }
+    }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                vaultBusy = true
+                val res = cloudVaultManager.exportVaultToUri(uri)
+                vaultBusy = false
+                res.onSuccess { stats ->
+                    vaultStats = stats
+                    vaultCelebration++
+                    soundEffects.play(UiSound.SAVE_CHIME)
+                    showGlobalToast("Vault backed up (${stats.draftCount} drafts) ✓")
+                }.onFailure {
+                    showGlobalToast("Backup failed")
+                }
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                vaultBusy = true
+                val res = cloudVaultManager.importVaultFromUri(uri)
+                vaultBusy = false
+                res.onSuccess { restored ->
+                    draftRepository.notifyExternalChange()
+                    vaultStats = cloudVaultManager.getVaultStats()
+                    vaultCelebration++
+                    soundEffects.play(UiSound.SAVE_CHIME)
+                    showGlobalToast("Restored ${restored.draftsImported} drafts & ${restored.audioFilesRestored} takes ✓")
+                }.onFailure {
+                    showGlobalToast("Invalid backup archive")
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        DraftsListContent(
+            uiState = uiState,
+            isMasonryLayout = prefs.isMasonryLayout,
+            soundEnabled = prefs.soundEffectsEnabled,
+            externalToast = externalToast,
+            onToggleSound = {
+                preferencesStore.toggleSoundEffects()
+                soundEffects.play(UiSound.POP)
+            },
+            onOpenThemes = {
+                soundEffects.play(UiSound.POP)
+                showThemeSheet = true
+            },
+            onOpenVault = {
+                soundEffects.play(UiSound.POP)
+                showVaultSheet = true
+            },
+            onOpenTutorial = {
+                soundEffects.play(UiSound.TAP)
+                onOpenTutorial()
+            },
+            onSearchQueryChange = viewModel::onSearchQueryChange,
+            onFilterChange = {
+                soundEffects.play(UiSound.TAP)
+                viewModel.onFilterChange(it)
+            },
+            onOpenDraft = {
+                soundEffects.play(UiSound.TAP)
+                onOpenDraft(it)
+            },
+            onCreateNewDraft = {
+                soundEffects.play(UiSound.POP)
+                onCreateNewDraft()
+            },
+            onTogglePlayPreview = {
+                soundEffects.play(UiSound.TAP)
+                viewModel.onTogglePlayPreview(it)
+            },
+            onTogglePin = {
+                soundEffects.play(UiSound.SWIPE_SNAP)
+                viewModel.onTogglePin(it)
+            },
+            onDuplicateDraft = {
+                soundEffects.play(UiSound.POP)
+                viewModel.onDuplicateDraft(it)
+            },
+            onDeleteDraft = {
+                soundEffects.play(UiSound.SWIPE_SNAP)
+                viewModel.onDeleteDraft(it)
+            },
+            soundEffects = soundEffects
+        )
+    }
+
+    if (showThemeSheet) {
+        val palette = LocalStudioPalette.current
+        ModalBottomSheet(
+            onDismissRequest = { showThemeSheet = false },
+            containerColor = palette.card
+        ) {
+            ThemeStudioSheet(
+                currentTheme = prefs.themeStyle,
+                isMasonryLayout = prefs.isMasonryLayout,
+                onSelectTheme = { style ->
+                    soundEffects.play(UiSound.POP)
+                    preferencesStore.setThemeStyle(style)
+                },
+                onToggleMasonry = {
+                    soundEffects.play(UiSound.TAP)
+                    preferencesStore.toggleMasonryLayout()
+                }
+            )
+        }
+    }
+
+    if (showVaultSheet) {
+        val palette = LocalStudioPalette.current
+        ModalBottomSheet(
+            onDismissRequest = { showVaultSheet = false },
+            containerColor = palette.card
+        ) {
+            CloudVaultSheet(
+                stats = vaultStats,
+                lastBackupMs = prefs.lastVaultBackupMs,
+                isBusy = vaultBusy,
+                celebrationTick = vaultCelebration,
+                onExportToCloudStorage = {
+                    soundEffects.play(UiSound.TAP)
+                    createBackupLauncher.launch("LyricsNoter_Vault_${System.currentTimeMillis() / 1000}.zip")
+                },
+                onShareVaultZip = {
+                    scope.launch {
+                        vaultBusy = true
+                        val intentRes = cloudVaultManager.createShareableVaultIntent()
+                        vaultBusy = false
+                        intentRes.onSuccess { intent ->
+                            soundEffects.play(UiSound.SAVE_CHIME)
+                            context.startActivity(Intent.createChooser(intent, "Send Studio Vault"))
+                        }.onFailure {
+                            showGlobalToast("Unable to share archive")
+                        }
+                    }
+                },
+                onRestoreFromVault = {
+                    soundEffects.play(UiSound.TAP)
+                    restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                }
+            )
+        }
+    }
 }
 
 @Composable
 internal fun DraftsListContent(
     uiState: DraftsListUiState,
+    isMasonryLayout: Boolean,
     soundEnabled: Boolean,
+    externalToast: String? = null,
     onToggleSound: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onOpenVault: () -> Unit,
     onOpenTutorial: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (DraftFilter) -> Unit,
@@ -187,6 +334,7 @@ internal fun DraftsListContent(
     soundEffects: SoundEffectsEngine? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteDraft by remember { mutableStateOf<Draft?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
@@ -209,7 +357,7 @@ internal fun DraftsListContent(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(PaperCanvas)
+            .background(palette.canvas)
     ) {
         Column(
             modifier = Modifier
@@ -219,7 +367,7 @@ internal fun DraftsListContent(
         ) {
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Top row: Overlapping squircle pins on left + Sound / Tutorial / '+' circles on right
+            // Top action strip: overlapping squircles + Theme, Vault, Sound, Tutorial, New '+'
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -233,66 +381,52 @@ internal fun DraftsListContent(
                         )
                     } else {
                         Text(
-                            text = "OFFLINE STUDIO",
-                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
-                            color = InkTertiary
+                            text = palette.style.title.uppercase(),
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+                            color = palette.inkTertiary
                         )
                     }
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = CardWhite,
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .bounceClick(onClick = onToggleSound)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = if (soundEnabled) "Mute UI sounds" else "Enable UI sounds",
-                                tint = if (soundEnabled) InkPrimary else InkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
+                    TopMiniCircle(
+                        icon = Icons.Rounded.Palette,
+                        description = "Themes",
+                        onClick = onOpenThemes
+                    )
+                    TopMiniCircle(
+                        icon = Icons.Rounded.CloudQueue,
+                        description = "Cloud Vault",
+                        onClick = onOpenVault
+                    )
+                    TopMiniCircle(
+                        icon = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        description = "Sound toggle",
+                        tint = if (soundEnabled) palette.inkPrimary else palette.inkTertiary,
+                        onClick = onToggleSound
+                    )
+                    TopMiniCircle(
+                        icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                        description = "Tutorial",
+                        onClick = onOpenTutorial
+                    )
 
                     Surface(
                         shape = CircleShape,
-                        color = CardWhite,
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .bounceClick(onClick = onOpenTutorial)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                                contentDescription = "Replay tutorial",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = Obsidian,
+                        color = palette.accentSolid,
                         shadowElevation = 3.dp,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .bounceClick { onCreateNewDraft() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "New draft",
-                                tint = CardWhite,
+                                tint = palette.onAccentSolid,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
@@ -300,9 +434,8 @@ internal fun DraftsListContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Big clean geometric title + animated count/audio filter pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
@@ -311,13 +444,13 @@ internal fun DraftsListContent(
                 Text(
                     text = "LyricsNoter",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) Obsidian else CardWhite,
-                    border = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) null else BorderStroke(1.dp, HairlineBorder),
+                    color = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) palette.accentSolid else palette.card,
+                    border = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) null else BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier.bounceClick {
                         val next = if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) {
                             DraftFilter.ALL
@@ -335,21 +468,21 @@ internal fun DraftsListContent(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(AmberDot)
+                                .background(palette.highlightDot)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         if (uiState.selectedFilter == DraftFilter.WITH_AUDIO) {
                             Text(
                                 text = "Audio Only",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = CardWhite
+                                color = palette.onAccentSolid
                             )
                         } else {
                             AnimatedNumberText(
                                 number = uiState.totalCount,
                                 suffix = " · ${uiState.withAudioCount} audio",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = InkSecondary
+                                color = palette.inkSecondary
                             )
                         }
                     }
@@ -386,58 +519,88 @@ internal fun DraftsListContent(
                         showSearchBar = false
                     },
                     onOpenTutorial = onOpenTutorial,
+                    onOpenVault = onOpenVault,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 )
             } else {
-                LazyColumn(
+                AnimatedContent(
+                    targetState = isMasonryLayout,
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    contentPadding = PaddingValues(bottom = 112.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(
-                        items = uiState.drafts,
-                        key = { it.id }
-                    ) { draft ->
-                        val isPlayingThisDraft =
-                            uiState.playbackState.activeDraftId == draft.id &&
-                                uiState.playbackState.isPlaying
-
-                        SwipeableWorldTimeDraftRow(
-                            draft = draft,
-                            isPlaying = isPlayingThisDraft,
-                            onClick = { onOpenDraft(draft.id) },
-                            onTogglePlay = { onTogglePlayPreview(draft) },
-                            onTogglePin = {
-                                onTogglePin(draft)
-                                showToast(if (draft.isPinned) "Unpinned" else "Pinned to top")
-                            },
-                            onDuplicate = {
-                                onDuplicateDraft(draft)
-                                showToast("Draft duplicated")
-                            },
-                            onDeleteClick = {
-                                soundEffects?.play(UiSound.TAP)
-                                pendingDeleteDraft = draft
-                            },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(220),
-                                placementSpec = spring(
-                                    dampingRatio = 0.78f,
-                                    stiffness = Spring.StiffnessMediumLow
+                    label = "layoutSwitch"
+                ) { masonry ->
+                    if (masonry) {
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalItemSpacing = 10.dp,
+                            contentPadding = PaddingValues(bottom = 112.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(items = uiState.drafts, key = { it.id }) { draft ->
+                                val isPlayingThisDraft =
+                                    uiState.playbackState.activeDraftId == draft.id &&
+                                        uiState.playbackState.isPlaying
+                                PinterestDraftCard(
+                                    draft = draft,
+                                    isPlaying = isPlayingThisDraft,
+                                    onClick = { onOpenDraft(draft.id) },
+                                    onTogglePlay = { onTogglePlayPreview(draft) }
                                 )
-                            )
-                        )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 112.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(
+                                items = uiState.drafts,
+                                key = { it.id }
+                            ) { draft ->
+                                val isPlayingThisDraft =
+                                    uiState.playbackState.activeDraftId == draft.id &&
+                                        uiState.playbackState.isPlaying
+
+                                SwipeableWorldTimeDraftRow(
+                                    draft = draft,
+                                    isPlaying = isPlayingThisDraft,
+                                    onClick = { onOpenDraft(draft.id) },
+                                    onTogglePlay = { onTogglePlayPreview(draft) },
+                                    onTogglePin = {
+                                        onTogglePin(draft)
+                                        showToast(if (draft.isPinned) "Unpinned" else "Pinned to top")
+                                    },
+                                    onDuplicate = {
+                                        onDuplicateDraft(draft)
+                                        showToast("Draft duplicated")
+                                    },
+                                    onDeleteClick = {
+                                        soundEffects?.play(UiSound.TAP)
+                                        pendingDeleteDraft = draft
+                                    },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(220),
+                                        placementSpec = spring(
+                                            dampingRatio = 0.78f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
         MicroToastPill(
-            message = toastText,
+            message = externalToast ?: toastText,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -480,19 +643,19 @@ internal fun DraftsListContent(
     pendingDeleteDraft?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteDraft = null },
-            containerColor = CardWhite,
+            containerColor = palette.card,
             title = {
                 Text(
                     text = "Delete draft?",
                     style = MaterialTheme.typography.titleMedium,
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
             },
             text = {
                 Text(
                     text = "Permanently remove \"${target.displayTitle()}\" and all attached audio takes?",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary
+                    color = palette.inkSecondary
                 )
             },
             confirmButton = {
@@ -503,15 +666,132 @@ internal fun DraftsListContent(
                         showToast("Draft deleted")
                     }
                 ) {
-                    Text("Delete", color = RecordingCoral, fontWeight = FontWeight.SemiBold)
+                    Text("Delete", color = palette.recColor, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteDraft = null }) {
-                    Text("Cancel", color = InkPrimary)
+                    Text("Cancel", color = palette.inkPrimary)
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun TopMiniCircle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    tint: androidx.compose.ui.graphics.Color = LocalStudioPalette.current.inkPrimary
+) {
+    val palette = LocalStudioPalette.current
+    Surface(
+        shape = CircleShape,
+        color = palette.card,
+        border = BorderStroke(palette.borderWidthDp, palette.border),
+        modifier = Modifier
+            .size(36.dp)
+            .bounceClick(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = tint,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PinterestDraftCard(
+    draft: Draft,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    onTogglePlay: () -> Unit
+) {
+    val palette = LocalStudioPalette.current
+    val cardBg by animateColorAsState(
+        targetValue = if (isPlaying) palette.accentSolid else palette.card,
+        label = "pinCardBg"
+    )
+    val titleColor = if (isPlaying) palette.onAccentSolid else palette.inkPrimary
+    val subColor = if (isPlaying) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkSecondary
+
+    Surface(
+        shape = RoundedCornerShape(palette.cardCornerDp),
+        color = cardBg,
+        border = if (isPlaying) null else BorderStroke(palette.borderWidthDp, palette.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bounceClick(scaleDown = 0.95f, onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${draft.songKey} · ${draft.bpm}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                    color = subColor
+                )
+                Icon(
+                    imageVector = if (draft.hasAudio) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
+                    contentDescription = null,
+                    tint = palette.highlightDot,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = draft.displayTitle(),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = titleColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val preview = draft.lyrics.trim()
+            if (preview.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                    color = subColor,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (draft.hasAudio) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isPlaying) palette.onAccentSolid.copy(alpha = 0.16f) else palette.softSurface,
+                    modifier = Modifier.bounceClick(onClick = onTogglePlay)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isPlaying) {
+                            AnimatedEqualizerBars(isActive = true, color = palette.highlightDot)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        } else {
+                            Icon(Icons.Rounded.Mic, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = formatClockDurationMs(draft.effectiveAudioDurationMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = titleColor
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -527,6 +807,7 @@ private fun SwipeableWorldTimeDraftRow(
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     val haptic = LocalHapticFeedback.current
     val dismissState = rememberSwipeToDismissBoxState()
 
@@ -554,16 +835,16 @@ private fun SwipeableWorldTimeDraftRow(
             val isDeleteSwipe = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
             val bg by animateColorAsState(
                 targetValue = when {
-                    isPinSwipe -> Obsidian
-                    isDeleteSwipe -> RecordingCoral
-                    else -> PaperCanvas
+                    isPinSwipe -> palette.accentSolid
+                    isDeleteSwipe -> palette.recColor
+                    else -> palette.canvas
                 },
                 label = "swipeBg"
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(palette.cardCornerDp))
                     .background(bg)
                     .padding(horizontal = 20.dp)
             ) {
@@ -572,12 +853,12 @@ private fun SwipeableWorldTimeDraftRow(
                         modifier = Modifier.align(Alignment.CenterStart),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = CardWhite, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = palette.onAccentSolid, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (draft.isPinned) "Unpin" else "Pin",
                             style = MaterialTheme.typography.labelMedium,
-                            color = CardWhite
+                            color = palette.onAccentSolid
                         )
                     }
                 }
@@ -586,9 +867,9 @@ private fun SwipeableWorldTimeDraftRow(
                         modifier = Modifier.align(Alignment.CenterEnd),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Delete", style = MaterialTheme.typography.labelMedium, color = CardWhite)
+                        Text("Delete", style = MaterialTheme.typography.labelMedium, color = palette.onAccentSolid)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CardWhite, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.onAccentSolid, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -612,10 +893,11 @@ private fun MonochromeSearchBar(
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = CardWhite,
-        border = BorderStroke(1.dp, HairlineBorder),
+        shape = RoundedCornerShape(palette.cardCornerDp),
+        color = palette.card,
+        border = BorderStroke(palette.borderWidthDp, palette.border),
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
@@ -629,7 +911,7 @@ private fun MonochromeSearchBar(
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
-                tint = InkTertiary,
+                tint = palette.inkTertiary,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -641,7 +923,7 @@ private fun MonochromeSearchBar(
                     Text(
                         text = "Search titles, lyrics, or key...",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = InkTertiary,
+                        color = palette.inkTertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -650,8 +932,8 @@ private fun MonochromeSearchBar(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
-                    cursorBrush = SolidColor(Obsidian),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.inkPrimary),
+                    cursorBrush = SolidColor(palette.accentSolid),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -662,7 +944,7 @@ private fun MonochromeSearchBar(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close search",
-                    tint = InkSecondary,
+                    tint = palette.inkSecondary,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -680,20 +962,21 @@ private fun WorldTimeDraftRow(
     onDuplicate: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val palette = LocalStudioPalette.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     val cardBg by animateColorAsState(
-        targetValue = if (isPlaying) Obsidian else SoftSurface,
+        targetValue = if (isPlaying) palette.accentSolid else palette.softSurface,
         animationSpec = tween(240),
         label = "rowBg"
     )
     val titleColor by animateColorAsState(
-        targetValue = if (isPlaying) CardWhite else InkPrimary,
+        targetValue = if (isPlaying) palette.onAccentSolid else palette.inkPrimary,
         animationSpec = tween(240),
         label = "rowTitle"
     )
     val subColor by animateColorAsState(
-        targetValue = if (isPlaying) CardWhite.copy(alpha = 0.68f) else InkSecondary,
+        targetValue = if (isPlaying) palette.onAccentSolid.copy(alpha = 0.72f) else palette.inkSecondary,
         animationSpec = tween(240),
         label = "rowSub"
     )
@@ -716,9 +999,9 @@ private fun WorldTimeDraftRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(palette.cardCornerDp),
         color = cardBg,
-        border = if (isPlaying) null else BorderStroke(1.dp, HairlineBorder),
+        border = if (isPlaying) null else BorderStroke(palette.borderWidthDp, palette.border),
         modifier = Modifier
             .fillMaxWidth()
             .bounceClick(scaleDown = 0.975f, onClick = onClick)
@@ -796,14 +1079,14 @@ private fun WorldTimeDraftRow(
                                 if (active) {
                                     AnimatedEqualizerBars(
                                         isActive = true,
-                                        color = AmberDot,
+                                        color = palette.highlightDot,
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
                                 } else if (draft.hasAudio) {
                                     Icon(
                                         imageVector = Icons.Rounded.Mic,
                                         contentDescription = "Play audio preview",
-                                        tint = InkSecondary,
+                                        tint = palette.inkSecondary,
                                         modifier = Modifier
                                             .padding(end = 4.dp)
                                             .size(16.dp)
@@ -833,33 +1116,27 @@ private fun WorldTimeDraftRow(
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
-                            containerColor = CardWhite
+                            containerColor = palette.card
                         ) {
                             DropdownMenuItem(
-                                text = { Text(if (draft.isPinned) "Unpin" else "Pin to top", color = InkPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.PushPin, contentDescription = null, tint = InkPrimary)
-                                },
+                                text = { Text(if (draft.isPinned) "Unpin" else "Pin to top", color = palette.inkPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null, tint = palette.inkPrimary) },
                                 onClick = {
                                     menuExpanded = false
                                     onTogglePin()
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Duplicate lyrics", color = InkPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = InkPrimary)
-                                },
+                                text = { Text("Duplicate lyrics", color = palette.inkPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = palette.inkPrimary) },
                                 onClick = {
                                     menuExpanded = false
                                     onDuplicate()
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Delete", color = RecordingCoral) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = RecordingCoral)
-                                },
+                                text = { Text("Delete", color = palette.recColor) },
+                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.recColor) },
                                 onClick = {
                                     menuExpanded = false
                                     onDeleteClick()
@@ -873,7 +1150,7 @@ private fun WorldTimeDraftRow(
             Icon(
                 imageVector = if (draft.hasAudio) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
                 contentDescription = null,
-                tint = AmberDot.copy(alpha = if (draft.hasAudio) 0.95f else 0.5f),
+                tint = palette.highlightDot.copy(alpha = if (draft.hasAudio) 0.95f else 0.5f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(12.dp)
@@ -888,8 +1165,10 @@ private fun EmptyDraftsState(
     onCreateNewDraft: () -> Unit,
     onResetFilters: () -> Unit,
     onOpenTutorial: () -> Unit,
+    onOpenVault: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     val infinite = rememberInfiniteTransition(label = "emptyWave")
     val pulse by infinite.animateFloat(
         initialValue = 0.45f,
@@ -905,14 +1184,14 @@ private fun EmptyDraftsState(
     ) {
         Surface(
             shape = CircleShape,
-            color = CardWhite,
-            border = BorderStroke(1.dp, HairlineBorder),
+            color = palette.card,
+            border = BorderStroke(palette.borderWidthDp, palette.border),
             modifier = Modifier.size(64.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 AnimatedEqualizerBars(
                     isActive = !hasQuery,
-                    color = Obsidian.copy(alpha = pulse)
+                    color = palette.accentSolid.copy(alpha = pulse)
                 )
             }
         }
@@ -920,23 +1199,23 @@ private fun EmptyDraftsState(
         Text(
             text = if (hasQuery) "No matching ideas" else "Blank page ready",
             style = MaterialTheme.typography.titleLarge,
-            color = InkPrimary
+            color = palette.inkPrimary
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = if (hasQuery) {
                 "Try another lyric word or clear the active filter."
             } else {
-                "Tap + to jot your first verse and capture a melody take right beside it."
+                "Tap + to write, or restore a Cloud Vault backup from Google Drive."
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = InkSecondary
+            color = palette.inkSecondary
         )
         Spacer(modifier = Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Obsidian,
+                color = palette.accentSolid,
                 modifier = Modifier.bounceClick {
                     if (hasQuery) onResetFilters() else onCreateNewDraft()
                 }
@@ -944,7 +1223,7 @@ private fun EmptyDraftsState(
                 Text(
                     text = if (hasQuery) "Reset filters" else "New idea",
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-                    color = CardWhite,
+                    color = palette.onAccentSolid,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                 )
             }
@@ -952,15 +1231,28 @@ private fun EmptyDraftsState(
             if (!hasQuery) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
+                    modifier = Modifier.bounceClick(onClick = onOpenVault)
+                ) {
+                    Text(
+                        text = "Restore",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                        color = palette.inkPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.card,
+                    border = BorderStroke(palette.borderWidthDp, palette.border),
                     modifier = Modifier.bounceClick(onClick = onOpenTutorial)
                 ) {
                     Text(
-                        text = "Tutorial",
+                        text = "Guide",
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-                        color = InkPrimary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        color = palette.inkPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }
@@ -971,11 +1263,14 @@ private fun EmptyDraftsState(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun DraftsListPreview() {
-    LyricPadTheme {
+    LyricPadTheme(themeStyle = AppThemeStyle.SWISS_STUDIO) {
         DraftsListContent(
             uiState = DraftsListUiState(isLoading = false),
+            isMasonryLayout = false,
             soundEnabled = true,
             onToggleSound = {},
+            onOpenThemes = {},
+            onOpenVault = {},
             onOpenTutorial = {},
             onSearchQueryChange = {},
             onFilterChange = {},

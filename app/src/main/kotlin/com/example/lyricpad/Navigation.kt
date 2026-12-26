@@ -50,6 +50,8 @@ fun MainNavigation(appContainer: AppContainer) {
                     DraftsListScreen(
                         viewModel = listViewModel,
                         preferencesStore = appContainer.preferencesStore,
+                        cloudVaultManager = appContainer.cloudVaultManager,
+                        draftRepository = appContainer.draftRepository,
                         soundEffects = appContainer.soundEffects,
                         onOpenDraft = { draftId ->
                             backStack.add(EditorRoute(draftId))
@@ -72,6 +74,7 @@ fun MainNavigation(appContainer: AppContainer) {
                             recorder = appContainer.voiceMemoRecorder,
                             player = appContainer.voiceMemoPlayer,
                             metronome = appContainer.metronomeEngine,
+                            chordSynth = appContainer.chordSynthEngine,
                             preferencesStore = appContainer.preferencesStore,
                             soundEffects = appContainer.soundEffects
                         )

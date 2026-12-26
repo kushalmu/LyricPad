@@ -1,6 +1,8 @@
 package com.example.lyricpad.data
 
+import com.example.lyricpad.audio.ChordSynthEngine
 import com.example.lyricpad.audio.MetronomeEngine
+import com.example.lyricpad.data.model.AudioTake
 import com.example.lyricpad.data.model.Draft
 import com.example.lyricpad.data.model.DraftFilter
 import com.example.lyricpad.data.model.decodeTakesJson
@@ -9,6 +11,9 @@ import com.example.lyricpad.data.model.encodeTakesJson
 import com.example.lyricpad.data.model.encodeWaveform
 import com.example.lyricpad.data.model.formatClockDurationMs
 import com.example.lyricpad.data.model.formatDurationMs
+import com.example.lyricpad.ui.theme.AppThemeStyle
+import com.example.lyricpad.ui.theme.paletteForTheme
+import com.example.lyricpad.util.OfflineRhymeSuggester
 import com.example.lyricpad.util.RhymeDetector
 import com.example.lyricpad.util.SyllableCounter
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +131,52 @@ class DraftRepositoryTest {
         assertNull(rhymes[0].groupLabel) // [Verse] ignored
         assertEquals(rhymes[3].groupLabel, rhymes[4].groupLabel) // night / right
         assertTrue(rhymes[3].groupLabel != null)
+    }
+
+    @Test
+    fun cloudVaultCatalog_roundTripsMultilineLyricsAndTakes() {
+        val original = listOf(
+            Draft(
+                id = "v4-1",
+                title = "Rahein",
+                lyrics = "[Chorus]\nचाँदनी रात में\nWalking in the rain",
+                takes = listOf(
+                    AudioTake(id = "t1", fileName = "t1.m4a", durationMs = 12_000L, waveformSamples = listOf(10, 50, 90))
+                ),
+                activeTakeId = "t1",
+                bpm = 112,
+                songKey = "F#m",
+                capo = 2,
+                isPinned = true
+            )
+        )
+        val serialized = CloudVaultManager.serializeDraftsCatalog(original)
+        val restored = CloudVaultManager.deserializeDraftsCatalog(serialized)
+        assertEquals(1, restored.size)
+        assertEquals("Rahein", restored.first().title)
+        assertEquals("[Chorus]\nचाँदनी रात में\nWalking in the rain", restored.first().lyrics)
+        assertEquals("F#m", restored.first().songKey)
+        assertEquals(2, restored.first().capo)
+        assertEquals(112, restored.first().bpm)
+        assertEquals("t1.m4a", restored.first().effectiveAudioFileName)
+    }
+
+    @Test
+    fun rhymeSuggesterChordProgressionsAndThemes_workAcrossAllModes() {
+        val enRhymes = OfflineRhymeSuggester.suggestForLastLine("Walking in the rain")
+        assertEquals("rain", enRhymes?.first)
+        assertTrue(enRhymes?.second?.contains("pain") == true)
+
+        val hiRhymes = OfflineRhymeSuggester.suggestForLastLine("Tanha si raat")
+        assertEquals("raat", hiRhymes?.first)
+        assertTrue(hiRhymes?.second?.contains("baat") == true)
+
+        assertTrue(ChordSynthEngine.progressionsForKey("Am").isNotEmpty())
+        assertEquals(6, AppThemeStyle.entries.size)
+        AppThemeStyle.entries.forEach { style ->
+            val p = paletteForTheme(style)
+            assertEquals(style, p.style)
+        }
     }
 }
 

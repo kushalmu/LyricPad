@@ -15,9 +15,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
-import com.example.lyricpad.ui.theme.HairlineBorder
-import com.example.lyricpad.ui.theme.Obsidian
-import com.example.lyricpad.ui.theme.RecordingCoral
+import com.example.lyricpad.ui.theme.LocalStudioPalette
 
 @Composable
 fun WaveformScrubber(
@@ -27,13 +25,14 @@ fun WaveformScrubber(
     interactive: Boolean,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    playedColor: Color = Obsidian,
-    unplayedColor: Color = Color(0xFFD2D2CE),
-    recordingColor: Color = RecordingCoral,
+    playedColor: Color = LocalStudioPalette.current.accentSolid,
+    unplayedColor: Color = LocalStudioPalette.current.border,
+    recordingColor: Color = LocalStudioPalette.current.recColor,
     showRulerTicks: Boolean = false
 ) {
     val bars = if (samples.isNotEmpty()) samples else List(40) { 16 }
     val haptic = LocalHapticFeedback.current
+    val palette = LocalStudioPalette.current
 
     val interactionModifier = if (interactive) {
         Modifier
@@ -102,7 +101,7 @@ fun WaveformScrubber(
         if (showRulerTicks) {
             val tickTop = waveHeight + 3.dp.toPx()
             drawLine(
-                color = HairlineBorder,
+                color = palette.border,
                 start = Offset(0f, tickTop),
                 end = Offset(totalWidth, tickTop),
                 strokeWidth = 0.8.dp.toPx()
@@ -113,7 +112,7 @@ fun WaveformScrubber(
                 val isMajor = i % 4 == 0
                 val tickLen = if (isMajor) 7.dp.toPx() else 3.5.dp.toPx()
                 drawLine(
-                    color = if (isMajor) playedColor.copy(alpha = 0.55f) else HairlineBorder,
+                    color = if (isMajor) playedColor.copy(alpha = 0.55f) else palette.border,
                     start = Offset(tx, tickTop),
                     end = Offset(tx, tickTop + tickLen),
                     strokeWidth = if (isMajor) 1.2.dp.toPx() else 0.8.dp.toPx()
@@ -138,7 +137,7 @@ fun WaveformScrubber(
             )
         } else if (isRecording) {
             drawLine(
-                color = HairlineBorder,
+                color = palette.border,
                 start = Offset(0f, waveHeight),
                 end = Offset(totalWidth, waveHeight),
                 strokeWidth = 0.6.dp.toPx()
