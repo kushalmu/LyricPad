@@ -221,6 +221,8 @@ class EditorViewModel(
     )
 
     init {
+        recorder.clearError()
+        player.clearError()
         viewModelScope.launch {
             val loaded = repository.createOrLoadDraft(draftId)
             metronome.setBpm(loaded.bpm)
@@ -736,11 +738,11 @@ class EditorViewModel(
         val fileName = current.effectiveAudioFileName ?: return
         if (recorder.state.value.isRecording) return
         soundEffects?.play(UiSound.TAP)
-        val willStart = !(player.state.value.activeDraftId == current.id && player.state.value.isPlaying)
         player.setFxPreset(fields.value.fxPreset)
         player.togglePlayPause(current.id, fileName, current.effectiveAudioDurationMs)
-        if (willStart) {
-            val resumeMs = if (player.state.value.activeDraftId == current.id) player.state.value.positionMs else 0L
+        val isNowPlaying = player.state.value.activeDraftId == current.id && player.state.value.isPlaying
+        if (isNowPlaying) {
+            val resumeMs = player.state.value.positionMs
             backingPlayer?.playSyncedBeatIfEnabled(
                 draftId = draftId,
                 fileName = current.backingFileName,
@@ -959,6 +961,8 @@ class EditorViewModel(
         metronome.stop()
         chordSynth.stop()
         backingPlayer?.stop()
+        recorder.clearError()
+        player.clearError()
         super.onCleared()
     }
 }

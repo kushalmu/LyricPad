@@ -1,6 +1,7 @@
 package com.example.lyricpad.ui.list
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -35,10 +36,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -80,6 +81,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -365,6 +367,11 @@ internal fun DraftsListContent(
         else -> 1
     }
 
+    BackHandler(enabled = showSearchBar || uiState.searchQuery.isNotEmpty()) {
+        onSearchQueryChange("")
+        showSearchBar = false
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         DotMatrixBackdrop()
 
@@ -622,8 +629,7 @@ internal fun DraftsListContent(
                             contentPadding = PaddingValues(bottom = 112.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(items = uiState.drafts, key = { it.id }) { draft ->
-                                val idx = uiState.drafts.indexOf(draft).coerceAtLeast(0)
+                            itemsIndexed(items = uiState.drafts, key = { _, d -> d.id }) { idx, draft ->
                                 val isPlayingThisDraft =
                                     uiState.playbackState.activeDraftId == draft.id &&
                                         uiState.playbackState.isPlaying
@@ -642,11 +648,10 @@ internal fun DraftsListContent(
                             contentPadding = PaddingValues(bottom = 112.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(
+                            itemsIndexed(
                                 items = uiState.drafts,
-                                key = { it.id }
-                            ) { draft ->
-                                val idx = uiState.drafts.indexOf(draft).coerceAtLeast(0)
+                                key = { _, d -> d.id }
+                            ) { idx, draft ->
                                 val isPlayingThisDraft =
                                     uiState.playbackState.activeDraftId == draft.id &&
                                         uiState.playbackState.isPlaying
@@ -884,19 +889,21 @@ private fun SwipeableWorldTimeDraftRow(
 ) {
     val palette = LocalStudioPalette.current
     val haptic = LocalHapticFeedback.current
+    val latestOnTogglePin by rememberUpdatedState(onTogglePin)
+    val latestOnDeleteClick by rememberUpdatedState(onDeleteClick)
     val dismissState = rememberSwipeToDismissBoxState()
 
     LaunchedEffect(dismissState.currentValue) {
         when (dismissState.currentValue) {
             SwipeToDismissBoxValue.StartToEnd -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onTogglePin()
-                dismissState.reset()
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                latestOnTogglePin()
             }
             SwipeToDismissBoxValue.EndToStart -> {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onDeleteClick()
-                dismissState.reset()
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                latestOnDeleteClick()
             }
             SwipeToDismissBoxValue.Settled -> Unit
         }

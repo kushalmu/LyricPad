@@ -87,8 +87,16 @@ class MetronomeEngine {
     }
 
     private fun playClick(isAccent: Boolean) {
-        val pcm = if (isAccent) accentClick else subClick
+        val rawPcm = if (isAccent) accentClick else subClick
         runCatching {
+            val minBytes = AudioTrack.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(rawPcm.size * 2)
+            val paddedShorts = maxOf(rawPcm.size, (minBytes + 1) / 2)
+            val pcm = if (paddedShorts > rawPcm.size) rawPcm.copyOf(paddedShorts) else rawPcm
+
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()

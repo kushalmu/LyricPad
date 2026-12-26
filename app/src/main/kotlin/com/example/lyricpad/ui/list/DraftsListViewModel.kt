@@ -56,7 +56,7 @@ class DraftsListViewModel(
             drafts = filtered,
             quickPinDrafts = all.filter { it.isPinned || it.hasAudio }.take(5),
             totalCount = all.size,
-            withAudioCount = all.count { it.hasAudio },
+            withAudioCount = all.count { it.hasAudio || it.hasBackingTrack },
             searchQuery = query,
             selectedFilter = filter,
             playbackState = playback,
@@ -94,9 +94,24 @@ class DraftsListViewModel(
                 title = "${draft.displayTitle()} (Copy)",
                 lyrics = draft.lyrics,
                 bpm = draft.bpm,
+                songKey = draft.songKey,
+                capo = draft.capo,
+                fxPreset = draft.fxPreset,
+                markers = draft.markers,
+                backingVolume = draft.backingVolume,
                 isPinned = false
             )
-            repository.saveTextDraft(copyDraft, copyDraft.title, copyDraft.lyrics, copyDraft.bpm)
+            repository.saveTextDraft(
+                draft = copyDraft,
+                title = copyDraft.title,
+                lyrics = copyDraft.lyrics,
+                bpm = copyDraft.bpm,
+                songKey = copyDraft.songKey,
+                capo = copyDraft.capo,
+                fxPreset = copyDraft.fxPreset,
+                markers = copyDraft.markers,
+                backingVolume = copyDraft.backingVolume
+            )
         }
     }
 

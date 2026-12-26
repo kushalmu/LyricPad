@@ -1,5 +1,6 @@
 package com.example.lyricpad.data
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -47,11 +48,19 @@ class CloudVaultManager(
         val drafts = draftStore.getAllActiveDrafts()
         var takes = 0
         var totalBytes = 0L
+        val countedFiles = mutableSetOf<String>()
         drafts.forEach { draft ->
             draft.effectiveTakes.forEach { take ->
                 takes++
-                val file = audioFileStore.getAudioFile(take.fileName)
-                if (file.exists()) totalBytes += file.length()
+                if (countedFiles.add(take.fileName)) {
+                    val file = audioFileStore.getAudioFile(take.fileName)
+                    if (file.exists()) totalBytes += file.length()
+                }
+            }
+            val beat = draft.backingFileName
+            if (!beat.isNullOrBlank() && countedFiles.add(beat)) {
+                val beatFile = audioFileStore.getAudioFile(beat)
+                if (beatFile.exists()) totalBytes += beatFile.length()
             }
         }
         VaultStats(draftCount = drafts.size, takeCount = takes, totalAudioBytes = totalBytes)
@@ -83,6 +92,7 @@ class CloudVaultManager(
                 type = "application/zip"
                 putExtra(Intent.EXTRA_SUBJECT, "LyricNoter Studio Vault Backup")
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("LyricNoter Studio Vault Backup", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
@@ -171,7 +181,8 @@ class CloudVaultManager(
             }
         }
 
-        val incomingDrafts = catalogRaw?.let(::deserializeDraftsCatalog).orEmpty()
+        val rawManifest = catalogRaw ?: error("Backup archive does not contain a LyricNoter catalog")
+        val incomingDrafts = deserializeDraftsCatalog(rawManifest)
         var importedCount = 0
         incomingDrafts.forEach { incoming ->
             val existing = draftStore.getDraftById(incoming.id)

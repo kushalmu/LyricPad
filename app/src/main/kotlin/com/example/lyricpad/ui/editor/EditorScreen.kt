@@ -291,19 +291,27 @@ fun EditorScreen(
         },
         onShareAudioAndLyrics = {
             soundEffects.play(UiSound.POP)
-            DraftSharer.shareDraft(context, currentSnapshotDraft, audioFileStore)
+            if (!DraftSharer.shareDraft(context, currentSnapshotDraft, audioFileStore)) {
+                viewModel.showToast("No app available to share")
+            }
         },
         onShareLyricsOnly = {
             soundEffects.play(UiSound.POP)
-            DraftSharer.shareLyricsOnly(context, currentSnapshotDraft)
+            if (!DraftSharer.shareLyricsOnly(context, currentSnapshotDraft)) {
+                viewModel.showToast("No app available to share")
+            }
         },
         onExportTxt = {
             soundEffects.play(UiSound.POP)
-            DraftSharer.exportTxtSheet(context, currentSnapshotDraft)
+            if (!DraftSharer.exportTxtSheet(context, currentSnapshotDraft)) {
+                viewModel.showToast("No app available for .txt export")
+            }
         },
         onShareLyricCard = {
             soundEffects.play(UiSound.SAVE_CHIME)
-            DraftSharer.shareLyricCardPng(context, currentSnapshotDraft)
+            if (!DraftSharer.shareLyricCardPng(context, currentSnapshotDraft)) {
+                viewModel.showToast("No app available to share image")
+            }
         },
         onRequestDeleteDraft = viewModel::onRequestDeleteDraft,
         onRecordTap = handleRecordTap,
@@ -1681,12 +1689,11 @@ private fun FloatingRecordOrb(
     LiquidGlassSurface(
         cornerRadius = 28.dp,
         elevated = true,
+        onClick = onClick,
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier
-                .clickable(onClick = onClick)
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

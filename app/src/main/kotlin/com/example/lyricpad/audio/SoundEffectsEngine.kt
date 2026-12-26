@@ -43,9 +43,17 @@ class SoundEffectsEngine(
 
     fun play(sound: UiSound) {
         if (!preferencesStore.state.value.soundEffectsEnabled) return
-        val pcm = buffers[sound] ?: return
+        val rawPcm = buffers[sound] ?: return
         scope.launch {
             runCatching {
+                val minBytes = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(rawPcm.size * 2)
+                val paddedShorts = maxOf(rawPcm.size, (minBytes + 1) / 2)
+                val pcm = if (paddedShorts > rawPcm.size) rawPcm.copyOf(paddedShorts) else rawPcm
+
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -65,7 +73,7 @@ class SoundEffectsEngine(
                     .build()
                 track.write(pcm, 0, pcm.size)
                 track.play()
-                delay((pcm.size * 1000L / SAMPLE_RATE) + 40L)
+                delay((rawPcm.size * 1000L / SAMPLE_RATE) + 60L)
                 runCatching {
                     track.stop()
                     track.release()

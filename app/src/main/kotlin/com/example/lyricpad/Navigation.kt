@@ -1,5 +1,6 @@
 package com.example.lyricpad
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -119,6 +120,9 @@ fun MainNavigation(appContainer: AppContainer) {
         )
 
         val showTutorial = splashFinished && (!prefs.hasCompletedOnboarding || forceTutorial)
+        BackHandler(enabled = showTutorial && forceTutorial) {
+            forceTutorial = false
+        }
         AnimatedVisibility(
             visible = showTutorial,
             enter = fadeIn(tween(StudioMotion.LAYOUT_MS, easing = StudioMotion.DecelerateCurve)) +

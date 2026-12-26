@@ -63,12 +63,17 @@ class AudioFileStore(private val context: Context) {
                 FileOutputStream(dest).use { output ->
                     input.copyTo(output)
                 }
-            } ?: return null
+            } ?: run {
+                dest.delete()
+                return null
+            }
             if (dest.length() == 0L) {
                 dest.delete()
                 return null
             }
             fileName to displayName
+        }.onFailure {
+            dest.delete()
         }.getOrNull()
     }
 

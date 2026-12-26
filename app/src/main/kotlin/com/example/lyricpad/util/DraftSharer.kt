@@ -1,5 +1,6 @@
 package com.example.lyricpad.util
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -28,16 +29,16 @@ object DraftSharer {
         clipboard.setPrimaryClip(ClipData.newPlainText(draft.displayTitle(), text))
     }
 
-    fun shareLyricsOnly(context: Context, draft: Draft) {
+    fun shareLyricsOnly(context: Context, draft: Draft): Boolean {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, draft.displayTitle())
             putExtra(Intent.EXTRA_TEXT, formatPlainLyrics(draft))
         }
-        context.startActivity(Intent.createChooser(intent, "Share lyrics"))
+        return launchChooserSafely(context, intent, "Share lyrics")
     }
 
-    fun shareDraft(context: Context, draft: Draft, audioFileStore: AudioFileStore) {
+    fun shareDraft(context: Context, draft: Draft, audioFileStore: AudioFileStore): Boolean {
         val audioFile = draft.effectiveAudioFileName
             ?.let { audioFileStore.getAudioFile(it) }
             ?.takeIf { it.exists() }
@@ -53,6 +54,7 @@ object DraftSharer {
                 putExtra(Intent.EXTRA_SUBJECT, draft.displayTitle())
                 putExtra(Intent.EXTRA_TEXT, formatPlainLyrics(draft))
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(draft.displayTitle(), uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } else {
@@ -63,44 +65,28 @@ object DraftSharer {
             }
         }
 
-        context.startActivity(Intent.createChooser(intent, "Share song idea"))
+        return launchChooserSafely(context, intent, "Share song idea")
     }
 
-    fun exportTxtSheet(context: Context, draft: Draft) {
-        val exportsDir = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
-        val safeName = draft.displayTitle()
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .take(36)
-            .ifBlank { "LyricNoter_Draft" }
+    fun exportTxtSheet(context: Context, draft: Draft): Boolean {
+        val exportsDir = prepareExportsDir(context)
+        val safeName = sanitizeExportFileName(draft.displayTitle())
         val outFile = File(exportsDir, "$safeName.txt")
-
-        val content = buildString {
-            appendLine(draft.displayTitle())
-            appendLine("Key: ${draft.songKey}  |  Capo: ${draft.capo}  |  Tempo: ${draft.bpm} BPM")
-            if (draft.hasAudio) {
-                appendLine("Audio Take Duration: ${formatClockDurationMs(draft.effectiveAudioDurationMs)}")
-            }
-            appendLine("—".repeat(32))
-            appendLine()
-            append(draft.lyrics.trim())
-            appendLine()
-            appendLine()
-            append("Exported from LyricNoter")
-        }
-        outFile.writeText(content)
+        outFile.writeText(buildTxtSheetContent(draft))
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "${draft.displayTitle()}.txt")
+            putExtra(Intent.EXTRA_SUBJECT, "$safeName.txt")
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("$safeName.txt", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Export .txt sheet"))
+        return launchChooserSafely(context, intent, "Export .txt sheet")
     }
 
-    fun shareLyricCardPng(context: Context, draft: Draft) {
-        val exportsDir = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
+    fun shareLyricCardPng(context: Context, draft: Draft): Boolean {
+        val exportsDir = prepareExportsDir(context)
         val outFile = File(exportsDir, "lyric_card_${System.currentTimeMillis()}.png")
 
         val bitmap = renderMonochromeCardBitmap(draft)
@@ -113,12 +99,38 @@ object DraftSharer {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("Lyric Card", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Share monochrome lyric card"))
+        return launchChooserSafely(context, intent, "Share monochrome lyric card")
     }
 
-    private fun formatPlainLyrics(draft: Draft): String = buildString {
+    internal fun sanitizeExportFileName(rawTitle: String): String =
+        rawTitle
+            .trim()
+            .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+            .trim('_')
+            .take(40)
+            .ifBlank { "LyricNoter_Draft" }
+
+    internal fun buildTxtSheetContent(draft: Draft): String = buildString {
+        appendLine(draft.displayTitle())
+        appendLine("Key: ${draft.songKey}  |  Capo: ${draft.capo}  |  Tempo: ${draft.bpm} BPM")
+        if (draft.hasAudio) {
+            appendLine("Audio Take Duration: ${formatClockDurationMs(draft.effectiveAudioDurationMs)}")
+        }
+        if (draft.hasBackingTrack && !draft.backingDisplayName.isNullOrBlank()) {
+            appendLine("Backing Beat: ${draft.backingDisplayName}")
+        }
+        appendLine("—".repeat(32))
+        appendLine()
+        append(draft.lyrics.trim())
+        appendLine()
+        appendLine()
+        append("Exported from LyricNoter")
+    }
+
+    internal fun formatPlainLyrics(draft: Draft): String = buildString {
         append(draft.displayTitle())
         append("\n")
         append("${draft.songKey} · ${draft.bpm} BPM")
@@ -126,6 +138,31 @@ object DraftSharer {
         if (draft.lyrics.isNotBlank()) {
             append("\n\n")
             append(draft.lyrics.trim())
+        }
+    }
+
+    private fun prepareExportsDir(context: Context): File {
+        val exportsDir = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
+        val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        exportsDir.listFiles()?.forEach { file ->
+            if (file.lastModified() < cutoffMs) {
+                file.delete()
+            }
+        }
+        return exportsDir
+    }
+
+    private fun launchChooserSafely(context: Context, intent: Intent, title: String): Boolean {
+        return try {
+            val chooser = Intent.createChooser(intent, title).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -151,19 +188,20 @@ object DraftSharer {
         canvas.drawRoundRect(cardRect, 48f, 48f, cardPaint)
         canvas.drawRoundRect(cardRect, 48f, 48f, borderPaint)
 
-        // Top jet-black pill badge
-        val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A") }
-        val pillRect = RectF(128f, 130f, 480f, 198f)
-        canvas.drawRoundRect(pillRect, 34f, 34f, pillPaint)
-
+        // Top jet-black pill badge measured dynamically to fit long key/BPM text
+        val badgeText = "${draft.songKey} · ${draft.bpm} BPM"
         val pillTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 28f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("${draft.songKey} · ${draft.bpm} BPM", 162f, 174f, pillTextPaint)
+        val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A") }
+        val pillRight = (128f + pillTextPaint.measureText(badgeText) + 68f).coerceAtMost(width - 200f)
+        val pillRect = RectF(128f, 130f, pillRight, 198f)
+        canvas.drawRoundRect(pillRect, 34f, 34f, pillPaint)
+        canvas.drawText(badgeText, 162f, 174f, pillTextPaint)
 
-        // Amber dot
+        // Signal dot
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F2B705") }
         canvas.drawCircle(width - 150f, 164f, 12f, dotPaint)
 
@@ -182,7 +220,8 @@ object DraftSharer {
         titleLayout.draw(canvas)
         canvas.restore()
 
-        // Lyrics body
+        // Lyrics body dynamically placed below multi-line titles
+        val bodyStartY = maxOf(430f, 250f + titleLayout.height + 36f)
         val snippet = draft.lyrics.trim().ifBlank { "Captured in LyricNoter" }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#2B2B29")
@@ -192,10 +231,10 @@ object DraftSharer {
         val bodyLayout = StaticLayout.Builder
             .obtain(snippet, 0, snippet.length, bodyPaint, width - 256)
             .setLineSpacing(18f, 1.15f)
-            .setMaxLines(13)
+            .setMaxLines(12)
             .build()
         canvas.save()
-        canvas.translate(128f, 430f)
+        canvas.translate(128f, bodyStartY)
         bodyLayout.draw(canvas)
         canvas.restore()
 
